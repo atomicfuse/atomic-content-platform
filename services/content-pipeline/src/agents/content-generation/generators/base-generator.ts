@@ -174,6 +174,41 @@ function sanitizePromptJargon(text: string): string {
     .replace(/\bthe peg\b/gi, (m) => (m[0] === m[0]!.toUpperCase() ? "The story" : "the story"));
 }
 
+/**
+ * Dedicated (user-prompted) articles only: the model replying to whoever wrote
+ * the request ("You asked for 24 … I can give you three", "(and Why Not 24)").
+ * Matched case-insensitively; reported with the article's own casing.
+ */
+const REQUEST_LEAK: RegExp[] = [
+  /\byou (?:asked|requested) (?:for|me)\b/i,
+  /\byour (?:request|prompt|assignment)\b/i,
+  /\bI (?:can(?:'|’)?t|cannot|won(?:'|’)t) (?:give|write|provide|deliver|offer|list) you\b/i,
+  /\bI can (?:give|offer) you\b/i,
+  /\bas (?:you )?requested\b/i,
+  /\bwhy not \d+\b/i,
+];
+
+/** Returns the first phrase that talks to the requester instead of the reader, or null. */
+export function findRequestLeak(article: Pick<GeneratedArticle, "title" | "description" | "body">): string | null {
+  for (const field of [article.title, article.description, article.body]) {
+    for (const pattern of REQUEST_LEAK) {
+      const match = pattern.exec(field ?? "");
+      if (match) return match[0];
+    }
+  }
+  return null;
+}
+
+const REQUEST_LEAK_NOTE = (leak: string): string =>
+  `Your previous draft spoke to the person who requested the article ("${leak}"). Readers never see the request: ` +
+  "rewrite it as the finished article for readers. Never mention the request, the requester, or what you chose not to write. " +
+  "If you can't honestly cover the number of items requested, use the number you can cover and make the title promise exactly that number.";
+
+export interface ArticleCheckOptions {
+  /** Dedicated articles: retry when the article talks to the requester. The caller re-checks the result. */
+  checkRequestLeak?: boolean;
+}
+
 /** Output of one model call, as returned by generateContent / generateWithOpenAI. */
 export interface ModelCallResult {
   text: string;
@@ -183,11 +218,14 @@ export interface ModelCallResult {
 
 /**
  * Runs `call` and validates the result, retrying once when the output can't be
- * parsed or leaks prompt jargon. `call` receives a correction note on the retry
- * (append it to the user prompt). Usage is summed across attempts.
+ * parsed or leaks prompt jargon (or, with `checkRequestLeak`, talks to the
+ * requester). `call` receives a correction note on the retry (append it to the
+ * user prompt). Usage is summed across attempts. A request leak that survives
+ * the retry is returned as-is — the caller decides (dedicated holds it for review).
  */
 export async function generateArticleWithChecks(
   call: (retryNote?: string) => Promise<ModelCallResult>,
+  options: ArticleCheckOptions = {},
 ): Promise<GeneratedArticle> {
   const MAX_ATTEMPTS = 2;
   const total: TokenUsage = { inputTokens: 0, outputTokens: 0, estimated: false };
@@ -211,9 +249,11 @@ export async function generateArticleWithChecks(
     }
 
     const jargon = findPromptJargon(article);
-    if (!jargon) return { ...article, usage: { ...total }, model: result.model };
+    const leak = options.checkRequestLeak ? findRequestLeak(article) : null;
+    if (!jargon && !leak) return { ...article, usage: { ...total }, model: result.model };
     if (attempt === MAX_ATTEMPTS) {
-      console.warn(`[generator] prompt jargon "${jargon}" survived the retry — sanitising (${result.model})`);
+      if (leak) console.warn(`[generator] request leak "${leak}" survived the retry (${result.model})`);
+      if (jargon) console.warn(`[generator] prompt jargon "${jargon}" survived the retry — sanitising (${result.model})`);
       return {
         ...article,
         title: sanitizePromptJargon(article.title),
@@ -223,8 +263,13 @@ export async function generateArticleWithChecks(
         model: result.model,
       };
     }
-    console.warn(`[generator] attempt ${attempt}: leaked prompt jargon "${jargon}" — retrying`);
-    retryNote = `Your previous draft wrote "${jargon}". Readers never see your brief: rewrite without "the brief", "the peg" or any prompt term, attributing facts to the original outlet.`;
+    console.warn(`[generator] attempt ${attempt}: leaked ${jargon ? `prompt jargon "${jargon}"` : `request "${leak}"`} — retrying`);
+    retryNote = [
+      jargon
+        ? `Your previous draft wrote "${jargon}". Readers never see your brief: rewrite without "the brief", "the peg" or any prompt term, attributing facts to the original outlet.`
+        : null,
+      leak ? REQUEST_LEAK_NOTE(leak) : null,
+    ].filter(Boolean).join("\n\n");
   }
   throw lastParseError ?? new Error("Failed to parse generated article as JSON.");
 }

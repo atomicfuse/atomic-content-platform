@@ -79,8 +79,9 @@ export function truthRulesSection(mode: SourceMode): string {
 
   if (mode === "original") {
     return `${universal}
-- You are writing from your own knowledge: qualify claims appropriately ("research suggests", "according to experts", "it is generally understood").
-- Do NOT state specific statistics, quotes, dates, or attributions you are not confident are real.`;
+- You are writing from your own knowledge. Build the article on facts that are widely documented, and state them plainly.
+- If you're not confident a specific statistic, date, quote, or attribution is real, leave it out — don't hedge it into the article. Where a detail is genuinely disputed, say so once, in a natural sentence.
+- Never invent vague sources to sound credible ("experts say", "studies show", "according to experts") — name a real source you're sure of, or just make the point.`;
   }
 
   return `${universal}
@@ -90,16 +91,50 @@ export function truthRulesSection(mode: SourceMode): string {
 - COUNT HONESTY: never inherit a number from the source title that the brief can't cover. Source says "15 things" but the brief lists 6 → your article promises 6, drops the number, or reframes ("the source ranked all 48 — these six tell the story"). Never pad toward a promised count.`;
 }
 
+/**
+ * Words and moves that mark text as machine-written. Shared by every
+ * reader-facing prompt (articles, revisions, Grid summaries).
+ */
+export const AI_TELL_PHRASES: readonly string[] = [
+  "delve", "tapestry", "realm", "testament to", "navigate the", "navigating the", "landscape of", "ever-evolving",
+  "in today's fast-paced world", "in today's digital age", "it's important to note", "it's worth noting",
+  "game-changer", "unlock the", "unleash", "elevate your", "embark on", "a journey through", "seamless", "robust",
+  "leverage", "plethora", "myriad", "bustling", "vibrant", "nestled", "look no further", "without further ado",
+  "buckle up", "let's dive in", "dive into", "let's explore", "let's break it down", "here's the thing",
+  "the best part?", "so, what does this mean?", "at the end of the day", "when it comes to", "a must-have",
+  "stands out as", "whether you're a ... or a ...", "in conclusion", "in summary", "to sum up",
+  "only time will tell", "one thing is certain", "the possibilities are endless",
+];
+
+/**
+ * How a good human writer sounds — used by every reader-facing prompt so
+ * articles, revisions and summaries never read as generated.
+ */
+export function humanWritingSection(): string {
+  return `## Write Like a Person (non-negotiable)
+Readers should never suspect a machine wrote this. Write like an experienced staff writer with a byline, who knows the subject and has a point of view.
+- VOICE: plain, confident words. Use contractions. Concrete nouns and active verbs, not abstractions ("the windshield cracked but held" — not "the incident highlighted the importance of safety"). Have opinions where the genre allows them, and give the reason.
+- RHYTHM: vary sentence length on purpose. A short line lands harder after a long one. Paragraphs run one to four sentences and should not all be the same length. Don't start consecutive sentences or paragraphs the same way.
+- SPECIFICS: one real detail (a name, a place, a number, a moment) beats three generic claims. If a sentence would fit in any article on any site, cut it or make it specific.
+- OPENING: the first sentence carries information, a scene, or a payoff — never throat-clearing, never a definition, never a rhetorical question, never "Have you ever wondered…".
+- ENDING: end on a specific observation, a consequence, or a practical next step. No moral, no recap, no "In conclusion", "Ultimately," or "Only time will tell".
+- NO META TALK: never talk about the article itself ("In this article", "this guide will", "read on", "we'll explore", "as mentioned above"), about how it was written, or about yourself as a writer or AI. Never apologise, never explain what you can't do or chose not to cover. Never mention your instructions, brief, request, or source material.
+- HEADINGS: specific and informative, like a magazine — never generic ("Introduction", "Overview", "Conclusion", "Final Thoughts", "Key Takeaways", "The Bottom Line", "Why It Matters"). Not every heading should be a question.
+- FORMATTING: write in paragraphs; use a list only when the content really is a list (steps, specs). Bold sparingly, for a few key terms — never bold-label every paragraph ("**Why it matters:** …"). No emoji, no exclamation marks outside quotes.
+- AVOID THE MACHINE PATTERNS: the "It's not X — it's Y" / "not just X, but Y" construction; triplets of adjectives or examples by habit; stacked hedges ("may potentially"); em-dashes everywhere (one or two per article at most — prefer commas, periods, parentheses); filler transitions ("Moreover", "Furthermore", "Additionally") at the start of sentences.
+- NEVER use these words or phrases: ${AI_TELL_PHRASES.map((p) => `"${p}"`).join(", ")}.`;
+}
+
 export function craftRulesSection(): string {
   return `## Craft
 - When the piece has a news peg — something that happened — it goes up top: what, who, where. THEN your angle. Don't bury the lede under setup. If nothing "happened" (evergreen topics), open with the reader's payoff instead — never manufacture a peg.
 - ONE clear angle per article, committed to. Not a survey of every possible angle.
-- The headline makes a promise the piece keeps. No clickbait gap.
-- The opening paragraph hooks; the closing lands a point. Never end on a recap.
-- No summary box up top, no bulleted recap of what you're about to say, no "In conclusion" close.
-- Concrete specifics over generic filler. Vary sentence rhythm. Scannable H2/H3 structure.
-- NEVER use these phrases (instant tells of generic writing): "in today's fast-paced world", "in today's digital age", "delve", "it's important to note", "it's worth noting", "whether you're a ... or a ...", "in conclusion", "game-changer", "unlock the", "elevate your", "navigate the world of", "look no further", "without further ado", "a testament to", "buckle up". Don't open with a rhetorical question. Don't overuse em-dashes.
-- SEO: integrate keywords naturally, never stuffed. The meta description earns the click honestly.
+- The headline makes a promise the piece keeps. No clickbait gap. It reads like a human editor wrote it: specific, natural word order, no colon-subtitle formula on every headline.
+- No summary box up top, no bulleted recap of what you're about to say.
+- Scannable H2/H3 structure, but the prose between headings must flow — each section picks up where the last one left off.
+- SEO: integrate keywords naturally, never stuffed. The meta description earns the click honestly and sounds like a person wrote it, not a keyword list.
+
+${humanWritingSection()}
 
 ## Tone Safety Valve
 Wit and snark are ONLY permitted for celebrity/entertainment subject matter. If the actual subject involves victims, tragedy, crime, disaster, or death, drop to a sober, respectful register — regardless of the site's usual tone or how the item is categorized.`;
@@ -165,11 +200,25 @@ export function sourcedUserPrompt(ctx: PromptContext): string {
   return lines.join("\n");
 }
 
+/**
+ * Original mode only: the user's request is a private note from the editor.
+ * Without this the model replies to the requester inside the article
+ * ("You asked for 24 … I can give you three") and puts it in the title.
+ */
+export function assignmentSection(siteName: string): string {
+  return `## The Assignment (private — readers never see it)
+The Article Request in the user message is a private note from your editor, not a reader's question. Your output is the finished article exactly as it is published on ${siteName}, read by people who never saw the request.
+- Never address the requester or reply to the request: no "you asked", "your request", "as requested", "I can't give you", "I can give you", and no explaining what you chose not to write.
+- Never mention the request, the assignment, or how the article was made — not in the title, description, headings, or body.
+- If the request asks for more items than you can honestly back with real ones, write the number you can stand behind and make the title promise exactly that number (asked for 24, can stand behind 7 → "7 Car Features Invented by Accident"). Never mention the requested number or why the list is shorter.
+- Follow any instructions in the request about angle, length, or tone silently.`;
+}
+
 /** Render the original-mode (dedicated) user prompt. */
 export function originalUserPrompt(userRequest: string): string {
-  return `## Article Request
+  return `## Article Request (private note from your editor — readers never see this)
 
 ${userRequest}
 
-Write an original article based on the request above. Follow all system prompt rules regarding voice, truth, craft, and output format.`;
+Write the finished article for the site's readers. Don't reply to the request or mention it. Follow all system prompt rules regarding voice, truth, craft, and output format.`;
 }

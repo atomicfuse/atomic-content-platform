@@ -27,7 +27,7 @@ import { defaultImagePath as siteDefaultImagePath, siteDefaultImage } from "../.
 import { DEFAULT_CLAUDE_MODEL } from "../../lib/models.js";
 import { writeArticleBatch } from "../../lib/writer.js";
 import { upsertArticleMeta } from "../../lib/db/articles.js";
-import { generateArticleWithChecks } from "./generators/base-generator.js";
+import { findRequestLeak, generateArticleWithChecks } from "./generators/base-generator.js";
 import { validateArticleBody, ensureTopicTag } from "./agent.js";
 import { scoreArticle, resolveStatus as resolveQualityStatus } from "../content-quality/scorer.js";
 import { triggerN8nImage, trackPendingImage, createGitImageVerifier } from "./n8n-image.js";
@@ -156,6 +156,7 @@ export async function runDedicatedGeneration(
   try {
     generated = await generateArticleWithChecks((retryNote) =>
       generateContent({ systemPrompt, userPrompt: retryNote ? `${userPromptText}\n\n${retryNote}` : userPromptText }),
+      { checkRequestLeak: true },
     );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -256,6 +257,14 @@ export async function runDedicatedGeneration(
     qualityNote = `Quality scoring failed: ${errMsg}`;
     qualityScore = 0;
     articleStatus = "review";
+  }
+
+  // An article that still talks to the requester ("You asked for 24 …") after the retry never auto-publishes.
+  const requestLeak = findRequestLeak(generated);
+  if (requestLeak) {
+    articleStatus = "review";
+    qualityNote = `Article talks to the requester instead of readers ("${requestLeak}") — edit or regenerate before publishing.${qualityNote ? ` ${qualityNote}` : ""}`;
+    console.warn(`[dedicated] Request leak "${requestLeak}" in "${generated.title}" — holding for review`);
   }
 
   // Step 8: Build frontmatter

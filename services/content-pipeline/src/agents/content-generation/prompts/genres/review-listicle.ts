@@ -9,7 +9,7 @@ export const reviewListiclePack: GenrePack = {
     "Take positions: rank, recommend, or verdict — but every position gets its \"because\" in the same breath.",
     "COUNT HONESTY (extra strict here): the headline number must equal the number of items the body genuinely delivers. Never inherit a bigger count from the source, never pad with filler entries.",
     "Never invent specs, prices, dates, or ratings. If the brief lacks the detail, the entry works without it or attributes it to the source.",
-    "Each list entry follows the same shape (what it is → why it earns its spot → who it's for) so the list scans as a system.",
+    "Each list entry covers the same ground (what it is → why it earns its spot → who it's for) so the list scans as a system — but write it as natural prose and never print them as labels (\"What it is:\", \"Why it earns its spot:\", \"Who it's for:\"). Vary how each entry opens.",
     "State the comparison criterion once, up top, and apply it consistently.",
     "A clear overall verdict or \"if you only take one thing\" belongs near the top or bottom — the reader should never finish unsure what you'd pick.",
   ],

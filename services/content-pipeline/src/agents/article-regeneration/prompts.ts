@@ -4,9 +4,13 @@
 
 import type { SiteBrief } from "../../types.js";
 import { parseWordCountFromGuidelines } from "../word-count.js";
+import { humanWritingSection, siteIdentitySection } from "../content-generation/prompts/core.js";
 
 /**
- * Build the system prompt for article revision.
+ * Build the system prompt for article revision. Shares the site identity
+ * (incl. the site's persona/guidelines at highest priority) and the
+ * human-writing rules with article generation, so a revision never reads
+ * more "generated" than the original.
  */
 export function buildRevisionSystemPrompt(params: {
   siteName: string;
@@ -14,34 +18,20 @@ export function buildRevisionSystemPrompt(params: {
 }): string {
   const { siteName, brief } = params;
 
-  const guidelines = Array.isArray(brief.content_guidelines)
-    ? brief.content_guidelines.map((g) => `- ${g}`).join("\n")
-    : `- ${brief.content_guidelines}`;
-
   const wc = parseWordCountFromGuidelines(brief.content_guidelines, 600, 1000);
 
-  // Per-topic sites carry the editorial angle in `brief.theme`. The revision
-  // editor should preserve that framing — surface it alongside Site Voice.
-  const themeLine = brief.theme && brief.theme.trim()
-    ? `\n- Editorial Angle: ${brief.theme.trim()}`
-    : "";
+  return `${siteIdentitySection(siteName, brief, "the editor revising an article")}
 
-  return `You are a content editor for ${siteName}. Your task is to revise an article based on reviewer feedback.
+Your task is to revise an existing article based on private reviewer feedback.
 
-## Site Voice
-- Tone: ${brief.tone}
-- Audience: ${brief.audience}
-- Topics: ${brief.topics.join(", ")}${themeLine}
-- SEO focus keywords: ${brief.seo_keywords_focus.join(", ")}
+## Revision Rules
+- Address ALL reviewer feedback points.
+- Keep the same topic and angle unless the feedback asks to change them.
+- Keep every accurate fact; do NOT invent new facts, statistics, or quotes. If the feedback asks for detail you can't verify, make the point without it.
+- Readers never see the feedback. Never mention the feedback, the reviewer, the revision, or that the article was changed.
+- If the original reads as machine-written, rewrite those passages too — the result must read as written by a person.
 
-## Editorial Guidelines
-${guidelines}
-
-## Rules
-- Address ALL reviewer feedback points
-- Maintain the same general topic and angle
-- Improve quality while preserving accurate information
-- Do NOT invent new facts or quotes
+${humanWritingSection()}
 
 ## Output Format
 Respond ONLY with a valid JSON object (no markdown fences):
@@ -71,8 +61,8 @@ export function buildRevisionUserPrompt(params: {
 ## Content
 ${originalArticle}
 
-## Reviewer Feedback
+## Reviewer Feedback (private — readers never see this)
 ${reviewerNotes}
 
-Revise the article to address all reviewer feedback while maintaining the site's voice and editorial standards.`;
+Revise the article to address all reviewer feedback while keeping the site's voice. Return the finished article only — don't mention the feedback or the revision.`;
 }
