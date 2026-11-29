@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   findPromptJargon,
+  findRequestLeak,
   generateArticleWithChecks,
   parseGeneratedArticle,
 } from "../agents/content-generation/generators/base-generator.js";
@@ -41,7 +42,54 @@ describe("findPromptJargon", () => {
   });
 });
 
+describe("findRequestLeak", () => {
+  it.each([
+    ["You asked for 24 car features invented by accident.", "You asked for"],
+    ["I can't give you 24 honest ones.", "I can't give you"],
+    ["I can give you three, and that's enough.", "I can give you"],
+    ["Here is the list, as requested.", "as requested"],
+    ["Based on your request, here are the picks.", "your request"],
+  ])("flags %s", (body, hit) => {
+    expect(findRequestLeak({ title: "T", description: "D", body })).toBe(hit);
+  });
+
+  it("flags a title that explains the shortened count", () => {
+    expect(findRequestLeak({ title: "3 Car Features Born by Accident (and Why Not 24)", description: "D", body: "B" }))
+      .toBe("Why Not 24");
+  });
+
+  it("ignores normal reader-facing writing", () => {
+    expect(findRequestLeak({
+      title: "3 Car Features Born by Accident",
+      description: "You use them every day without knowing where they came from.",
+      body: "If you ask a mechanic, they will tell you the windshield saves lives. Why not try it yourself?",
+    })).toBeNull();
+  });
+});
+
 describe("generateArticleWithChecks", () => {
+  it("with checkRequestLeak, retries an article that talks to the requester", async () => {
+    const call = vi.fn()
+      .mockResolvedValueOnce({ text: articleJson("You asked for 24. I can give you three."), usage: USAGE, model: "m" })
+      .mockResolvedValueOnce({ text: articleJson("Three features changed driving."), usage: USAGE, model: "m" });
+    const res = await generateArticleWithChecks(call, { checkRequestLeak: true });
+    expect(res.body).toBe("Three features changed driving.");
+    expect(call.mock.calls[1]![0]).toMatch(/never see the request/);
+  });
+
+  it("without checkRequestLeak, sourced articles are not retried for second-person phrasing", async () => {
+    const call = vi.fn().mockResolvedValue({ text: articleJson("As requested by fans, the band returns."), usage: USAGE, model: "m" });
+    await generateArticleWithChecks(call);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the article when the request leak survives the retry (caller holds it for review)", async () => {
+    const call = vi.fn().mockResolvedValue({ text: articleJson("You asked for 24."), usage: USAGE, model: "m" });
+    const res = await generateArticleWithChecks(call, { checkRequestLeak: true });
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(findRequestLeak(res)).toBe("You asked for");
+  });
+
   it("returns the first clean article with its usage and model", async () => {
     const call = vi.fn().mockResolvedValue({ text: articleJson("Clean body"), usage: USAGE, model: "claude-sonnet-5-5" });
     const res = await generateArticleWithChecks(call);

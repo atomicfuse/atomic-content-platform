@@ -10,6 +10,7 @@ import { parseWordCountFromGuidelines } from "../../word-count.js";
 import { GENRE_PACKS, type GenreId } from "./genres/index.js";
 import { selectGenre } from "./select-genre.js";
 import {
+  assignmentSection,
   craftRulesSection,
   guidelinesReminder,
   inputMappingSection,
@@ -70,6 +71,8 @@ export function buildArticlePrompts(params: BuildPromptsParams): ArticlePrompts 
   ];
   if (mode === "sourced") {
     sections.push(inputMappingSection());
+  } else {
+    sections.push(assignmentSection(siteName));
   }
   sections.push(
     craftRulesSection(),

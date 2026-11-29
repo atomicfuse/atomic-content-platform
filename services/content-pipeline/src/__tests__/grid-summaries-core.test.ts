@@ -113,3 +113,13 @@ describe("aggregator (external) summaries", () => {
     expect(parseSummaryFile(serializeSummaryFile(fm({ pinned: true }), "x"))!.fm.pinned).toBe(true);
   });
 });
+
+describe("summary system prompts", () => {
+  it("both carry the human-voice rules and banned AI phrases", async () => {
+    const { SUMMARY_SYSTEM_PROMPT, EXTERNAL_SUMMARY_SYSTEM_PROMPT } = await import("../agents/grid-summaries/prompt.js");
+    for (const prompt of [SUMMARY_SYSTEM_PROMPT, EXTERNAL_SUMMARY_SYSTEM_PROMPT]) {
+      expect(prompt).toContain("newsroom editor");
+      expect(prompt).toContain('"delve"');
+    }
+  });
+});

@@ -74,6 +74,21 @@ describe("buildArticlePrompts — sourced mode", () => {
     expect(prompts.system).toContain("victims");
   });
 
+  it("includes the human-writing rules (voice, rhythm, banned AI tells, no meta talk)", () => {
+    expect(prompts.system).toContain("## Write Like a Person");
+    expect(prompts.system).toContain("tapestry");
+    expect(prompts.system).toContain("In this article");
+    expect(prompts.system).toContain("Final Thoughts");
+  });
+
+  it("list entries never print template labels like 'What it is:'", () => {
+    const listicle = buildArticlePrompts({
+      siteName: "CarsMag", brief: { ...brief, topics: ["Car Reviews"] }, mode: "original", userRequest: "Best city cars",
+    });
+    expect(listicle.genre).toBe("review-listicle");
+    expect(listicle.system).toContain("never print them as labels");
+  });
+
   it("user prompt carries item fields incl. author and time anchoring", () => {
     expect(prompts.user).toContain("World Cup 2026 quarter-final fixtures");
     expect(prompts.user).toContain("Yahoo");
@@ -119,13 +134,28 @@ describe("buildArticlePrompts — original mode (dedicated)", () => {
     mode: "original", userRequest: "Write about companion planting for tomatoes",
   });
 
-  it("uses original-mode truth rules (qualified claims), not sourced brief mapping", () => {
-    expect(prompts.system).toContain("research suggests");
+  it("uses original-mode truth rules (no invented sources), not sourced brief mapping", () => {
+    expect(prompts.system).toContain("widely documented");
+    expect(prompts.system).toContain("Never invent vague sources");
+    expect(prompts.system).toContain("## Write Like a Person");
     expect(prompts.system).not.toContain("guidance, not gospel");
   });
 
   it("carries the user request", () => {
     expect(prompts.user).toContain("companion planting for tomatoes");
+  });
+
+  it("frames the request as a private assignment readers never see", () => {
+    expect(prompts.user).toContain("readers never see");
+    expect(prompts.system).toContain("## The Assignment");
+    expect(prompts.system).toContain("Never address the requester");
+    // A count it can't honestly fill is quietly shortened — never explained in the article.
+    expect(prompts.system).toContain("Never mention the requested number");
+  });
+
+  it("keeps the assignment rules out of sourced articles", () => {
+    const sourced = buildArticlePrompts({ siteName: "SportsPro", brief, mode: "sourced", item });
+    expect(sourced.system).not.toContain("## The Assignment");
   });
 
   it("keeps the 600-900 default word count regardless of genre pack (pre-v2 dedicated behavior)", () => {

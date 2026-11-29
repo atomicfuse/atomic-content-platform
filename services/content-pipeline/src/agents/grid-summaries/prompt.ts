@@ -1,4 +1,13 @@
 import { parse } from "node-html-parser";
+import { AI_TELL_PHRASES } from "../content-generation/prompts/core.js";
+
+/** Shared voice rule: summaries must read like a newsroom editor wrote them, not a model. */
+const HUMAN_VOICE = [
+  "Write like an experienced newsroom editor: plain, specific words, contractions, varied sentence length, concrete facts over adjectives.",
+  "Specific headings, never generic ones like 'Overview' or 'Conclusion'. No meta talk ('This article', 'the story explains'), no rhetorical questions, no closing moral or recap.",
+  "Use em-dashes rarely.",
+  `Never use: ${AI_TELL_PHRASES.map((p) => `"${p}"`).join(", ")}.`,
+].join(" ");
 
 /** System prompt for Grid story summaries (spec "Summary file"). */
 export const SUMMARY_SYSTEM_PROMPT = [
@@ -8,6 +17,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
   "one line starting with '## ' (a fresh headline, not the original title), then one intro paragraph,",
   "then 3 or 4 sections, each a '### ' heading followed by one paragraph.",
   "About 200 words in total. No links, no URLs, no HTML, no images, no lists, no quotes longer than 10 words.",
+  HUMAN_VOICE,
 ].join(" ");
 
 const MAX_ARTICLE_CHARS = 12_000;
@@ -51,6 +61,7 @@ export const EXTERNAL_SUMMARY_SYSTEM_PROMPT = [
   "Output GitHub-flavoured markdown only: one line starting with '## ' (a fresh headline), one short intro paragraph,",
   "then 2 sections, each a '### ' heading followed by one paragraph.",
   "120 to 150 words in total. No links, URLs, HTML, images, lists or quotes.",
+  HUMAN_VOICE,
 ].join(" ");
 
 /** User turn for one aggregator story — only What It Covers / Why It Matters Now, never creator notes. */
