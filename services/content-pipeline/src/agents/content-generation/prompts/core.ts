@@ -125,6 +125,31 @@ Readers should never suspect a machine wrote this. Write like an experienced sta
 - NEVER use these words or phrases: ${AI_TELL_PHRASES.map((p) => `"${p}"`).join(", ")}.`;
 }
 
+/**
+ * Words verification vendors read as sensational or negative tone. Kept out of
+ * headlines, descriptions and the body's framing (quotes excepted).
+ */
+export const SENSATIONAL_WORDS: readonly string[] = [
+  "shocking", "shocked", "slammed", "blasts", "meltdown", "scandal", "outrage", "outraged", "feud",
+  "disgusting", "horrifying", "terrifying", "nightmare", "brutal", "savage", "destroyed", "humiliated",
+  "furious", "bombshell", "chaos", "disaster",
+];
+
+/**
+ * Advertiser brand-safety rules for every article (GARM suitability: tone and
+ * framing). Topic risk is screened before writing (lib/story-screen.ts); this
+ * keeps safe topics from being framed in a way vendors would flag.
+ */
+export function brandSafetySection(): string {
+  return `## Brand Safety (non-negotiable — this site is funded by mainstream advertisers)
+- FRAMING: write every story from its positive, useful or curious angle. No outrage, fear or gossip-feud framing; no "who attacked whom".
+- HEADLINE & DESCRIPTION: neutral and specific. NEVER use: ${SENSATIONAL_WORDS.map((w) => `"${w}"`).join(", ")} — say what happened in plain words instead.
+- REAL PEOPLE: respectful. No insults, mockery, body comments, or speculation about relationships, health or legal trouble.
+- HEALTH: write as wellness and practical self-care. Don't make serious disease, death statistics, mental-health crises, suicide or eating disorders the focus; never give dosages or medical instructions.
+- NO DETOURS: don't bring crime, violence, death, politics, drugs, gambling or sexual content into an article whose subject doesn't need it. Fictional plots may mention them briefly, without graphic detail.
+- ALCOHOL: fine as food, wine and travel culture — never heavy drinking or intoxication.`;
+}
+
 export function craftRulesSection(): string {
   return `## Craft
 - When the piece has a news peg — something that happened — it goes up top: what, who, where. THEN your angle. Don't bury the lede under setup. If nothing "happened" (evergreen topics), open with the reader's payoff instead — never manufacture a peg.
@@ -137,7 +162,9 @@ export function craftRulesSection(): string {
 ${humanWritingSection()}
 
 ## Tone Safety Valve
-Wit and snark are ONLY permitted for celebrity/entertainment subject matter. If the actual subject involves victims, tragedy, crime, disaster, or death, drop to a sober, respectful register — regardless of the site's usual tone or how the item is categorized.`;
+Wit and snark are ONLY permitted for celebrity/entertainment subject matter. If the actual subject involves victims, tragedy, crime, disaster, or death, drop to a sober, respectful register — regardless of the site's usual tone or how the item is categorized.
+
+${brandSafetySection()}`;
 }
 
 export function taggingSection(brief: SiteBrief): string {
