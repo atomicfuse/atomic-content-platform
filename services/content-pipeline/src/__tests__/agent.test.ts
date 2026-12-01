@@ -69,6 +69,21 @@ vi.mock("../lib/ai.js", () => ({
   }),
 }));
 
+// Brand-safety screen: safe by default so the AI mock sequences above stay
+// dedicated to article generation; individual tests override it.
+vi.mock("../lib/story-screen.js", () => ({
+  screenSourceStory: vi.fn().mockResolvedValue({
+    verdict: { safe: true, category: "none", reason: "tech news" },
+    cached: false,
+  }),
+  isKnownUnsafeStory: vi.fn().mockReturnValue(false),
+}));
+
+vi.mock("../costs/recorder.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../costs/recorder.js")>()),
+  recordTextUsage: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock("openai", () => ({
   default: vi.fn().mockImplementation(() => ({
     chat: {
@@ -314,6 +329,57 @@ describe("runContentGeneration", () => {
     );
 
     expect(result.results[0]!.articleStatus).toBe("review");
+  });
+
+  it("skips a source story the brand-safety screen rejects, without writing an article", async () => {
+    const { screenSourceStory } = await import("../lib/story-screen.js");
+    const { generateContent } = await import("../lib/ai.js");
+    vi.mocked(screenSourceStory).mockResolvedValueOnce({
+      verdict: { safe: false, category: "crime", reason: "real-world shooting" },
+      cached: false,
+    });
+
+    const result = await runContentGeneration({ siteDomain: "coolnews.dev" }, config);
+
+    expect(result.results[0]!.status).toBe("skipped");
+    expect(result.results[0]!.reason).toBe("brand safety: crime — real-world shooting");
+    expect(generateContent).not.toHaveBeenCalled();
+  });
+
+  it("writes the article as before when the screen fails open (null)", async () => {
+    const { screenSourceStory } = await import("../lib/story-screen.js");
+    vi.mocked(screenSourceStory).mockResolvedValueOnce(null);
+
+    const result = await runContentGeneration({ siteDomain: "coolnews.dev" }, config);
+
+    expect(result.results[0]!.status).toBe("created");
+  });
+
+  it("records the screen's AI cost when it made a call", async () => {
+    const { screenSourceStory } = await import("../lib/story-screen.js");
+    const { recordTextUsage } = await import("../costs/recorder.js");
+    vi.mocked(screenSourceStory).mockResolvedValueOnce({
+      verdict: { safe: true, category: "none", reason: "ok" },
+      cached: false,
+      model: "claude-sonnet-5-5",
+      usage: { inputTokens: 321, outputTokens: 12, estimated: false },
+    });
+
+    await runContentGeneration({ siteDomain: "coolnews.dev" }, config);
+
+    expect(recordTextUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ siteDomain: "coolnews.dev", model: "claude-sonnet-5-5", inputTokens: 321, outputTokens: 12 }),
+    );
+  });
+
+  it("never takes a candidate slot for a story already known to be unsafe", async () => {
+    const { isKnownUnsafeStory, screenSourceStory } = await import("../lib/story-screen.js");
+    vi.mocked(isKnownUnsafeStory).mockReturnValueOnce(true);
+
+    const result = await runContentGeneration({ siteDomain: "coolnews.dev" }, config);
+
+    expect(screenSourceStory).not.toHaveBeenCalled();
+    expect(result.results.every((r) => r.status !== "created")).toBe(true);
   });
 });
 

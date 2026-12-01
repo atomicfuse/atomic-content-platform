@@ -47,6 +47,7 @@ import type { PendingArticle } from "../../lib/writer.js";
 import { scoreArticle, resolveStatus as resolveQualityStatus } from "../content-quality/scorer.js";
 import { processWithConcurrency } from "../../lib/concurrency.js";
 import { recordTextUsage } from "../../costs/recorder.js";
+import { screenSourceStory, isKnownUnsafeStory } from "../../lib/story-screen.js";
 import type { GenerationSource } from "../../stats/types.js";
 import { selectTopicsRoundRobin, readTopicRotation, saveTopicRotation } from "../../stats/topic-rotation.js";
 import type { AgentConfig } from "../../lib/config.js";
@@ -648,6 +649,27 @@ async function processItem(
     return { status: "skipped", reason: `non-English: ${item.language}` };
   }
 
+  // Brand-safety screen: skip stories whose main subject is clearly unsafe for
+  // advertisers (crime, death, politics, serious disease, gambling…). Null =
+  // the screen failed, so the story is written as before (fail open).
+  const screen = await screenSourceStory(item);
+  if (screen?.usage) {
+    void recordTextUsage({
+      siteDomain,
+      source: opts.source,
+      model: screen.model ?? DEFAULT_CLAUDE_MODEL,
+      inputTokens: screen.usage.inputTokens,
+      outputTokens: screen.usage.outputTokens,
+      estimated: screen.usage.estimated,
+    });
+  }
+  if (screen && !screen.verdict.safe) {
+    console.log(
+      `[brand-safety] Skipping source story "${item.title}" — ${screen.verdict.category}: ${screen.verdict.reason}`,
+    );
+    return { status: "skipped", reason: `brand safety: ${screen.verdict.category} — ${screen.verdict.reason}` };
+  }
+
   try {
     // Step 1: Classify — factual vs general picks the genre pack. Claude writes
     // both; OpenAI is the fallback (gpt-4o-mini ignored site personas).
@@ -951,6 +973,7 @@ export async function fetchNewItemsForBundle(
     if (pageItems.length === 0) break;
 
     for (const item of pageItems) {
+      if (isKnownUnsafeStory(item.id)) continue;
       if (deps.existing.ids.has(item.id)) { duplicateCount++; continue; }
       if (deps.existing.urls.has(normalizeUrl(item.url))) { duplicateCount++; continue; }
       if (deps.existing.titles.has(normalizeTitleKey(item.title))) { duplicateCount++; continue; }
@@ -1404,6 +1427,8 @@ async function runPerTopicGeneration(args: {
           topicSourcedCount += response.items.length;
           if (response.items.length === 0) break;
           for (const item of response.items) {
+            // Already rejected by the brand-safety screen — never take a candidate slot again.
+            if (isKnownUnsafeStory(item.id)) continue;
             if (existing.ids.has(item.id)) {
               duplicateCount++;
               continue;
@@ -1468,6 +1493,8 @@ async function runPerTopicGeneration(args: {
         topicSourcedCount += response.items.length;
         if (response.items.length === 0) break;
         for (const item of response.items) {
+          // Already rejected by the brand-safety screen — never take a candidate slot again.
+          if (isKnownUnsafeStory(item.id)) continue;
           if (existing.ids.has(item.id)) {
             duplicateCount++;
             continue;

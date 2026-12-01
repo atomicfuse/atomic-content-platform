@@ -225,3 +225,21 @@ describe("buildArticlePrompts — site persona & guidelines", () => {
     expect(prompts.system).toContain('never write "the brief"');
   });
 });
+
+describe("buildArticlePrompts — brand-safety writing rules", () => {
+  const sourced = buildArticlePrompts({ siteName: "SoccerDaily", brief, mode: "sourced", item, isFactual: true });
+  const original = buildArticlePrompts({
+    siteName: "SoccerDaily", brief, mode: "original", userRequest: "Write about World Cup stadiums", isFactual: false,
+  });
+
+  it("is part of the system prompt in both sourced and original mode", () => {
+    expect(sourced.system).toContain("## Brand Safety");
+    expect(original.system).toContain("## Brand Safety");
+  });
+
+  it("bans sensational headline words and keeps health as wellness", () => {
+    expect(sourced.system).toMatch(/shocking/i);
+    expect(sourced.system).toMatch(/meltdown/i);
+    expect(sourced.system).toMatch(/wellness/i);
+  });
+});
