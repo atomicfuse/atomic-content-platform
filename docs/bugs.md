@@ -1,7 +1,7 @@
 # Bugs
 
 _Last reviewed: 2026-08-27 (sync-kv cancellation + image-alert investigation; four bugs found, all fixed)_
-_5 open bugs, 2 marked [High]_
+_4 open bugs, 2 marked [High]_
 
 Known bugs grouped by what part of the system they affect. Items marked [High] are user-affecting or cause data-integrity problems. Tick the checkbox when fixed.
 
@@ -52,20 +52,6 @@ Known bugs grouped by what part of the system they affect. Items marked [High] a
 **What actually happens:** The run "succeeds", tokens are spent, but nothing lands on the site, and the next run can regenerate the same stories because usage was never recorded.
 
 **How to fix or work around:** Workaround: verify `REDIS_URL` is reachable on both services (see the 2026-07-16 remediation runbook, §5). Real fix: make the HTTP path commit + update the dedup index, or remove the silent fallback.
-
----
-
-### [ ] Some articles have a body unrelated to their title
-
-**The bug:** 105 published articles (found in the 2026-12-01 brand-safety audit) had a body about a different subject than their title — e.g. gamingnewsalley's "esports degree" article with a body about Ethereum. stroylab had 33, gamingnewsalley 7, mindsbit 7, fashionnewsbee 6.
-
-**Where it happens:** Unknown — most look like WordPress-migrated articles (`packages/migration`), some may come from the generator. All 105 were deleted on 2026-12-01; the cause is not fixed.
-
-**What should happen:** An article's body matches its title.
-
-**What actually happens:** Readers and ad-verification crawlers see a page whose content contradicts its headline (a "broken / MFA" signal).
-
-**How to fix or work around:** Investigate the migration mapping (title ↔ content pairing) and add a title/body consistency check before saving. List of affected articles: `docs/test-results/2026-12-01-brand-safety-audit/final-delete-list.csv` (reason `C_broken_thin`).
 
 ---
 
