@@ -340,3 +340,19 @@ It's just `timestamp + 3 random digits` — a throwaway unique ID with no real m
 - **Never edit `main` directly for a live site.** Auto-publish copies the whole
   `sites/<domain>/` tree from staging, so a main-only edit reverts at the next
   publish. Apply to both branches.
+
+## Brand-safety / MFA follow-ups (from 2026-12-01)
+
+Parked after the network audit (`docs/audit-logs/2026-12-01-0944-network-brand-safety-audit.md`) and the narrow story screen (`docs/audit-logs/2026-12-01-1510-source-story-brand-safety.md`). Revisit once the impact of the deletion + screen is visible.
+- Check the finished article (title + body) before saving — deferred by Asaf as too big a change for now.
+- Story screen tuning: borderline topics currently pass (celebrity comments on politics, conspiracy/UFO essays, celebrity mental-health memoirs). Add a "misinformation / conspiracy" category if they keep showing up in audits. Off-topic detection is not screened.
+- Verdict cache is in memory — persist in Mongo if restarts make re-screening costly.
+- One source story per network (today dedup is per site) — duplicates were 288 of the deletions.
+- Authors: 37 generated personas with AI portraits → real editors or an honest "Editorial Team" byline + AI-use disclosure.
+- About pages are identical on every site → unique About + real owner, address, on-domain contact; add editorial / corrections / AI-use pages.
+- Measure ads per viewport and ad-to-content ratio per site (partner limit: ≤ 3 per viewport, < 35%).
+- Fix site themes that don't match content (paleobeasts, womendivision, coffeeactually).
+- Re-topic stroylab and hiddenstorydaily ("Sensitive Topics") — Asaf doing manually.
+- Monthly re-scan of the whole network (classifier: scratch `classify.ts` approach, ~$25 per run).
+- Trust Flow is 0 network-wide; only real outside links raise it (no cross-linking between our own sites).
+
