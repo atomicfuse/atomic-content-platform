@@ -86,12 +86,28 @@ interface TreeEntry {
  *  without requiring a full redeploy. Previously Infinity — caused stale
  *  reads when data was pushed after the process started. */
 const TREE_CACHE_TTL = 5 * 60 * 1_000; // 5 minutes
+/** Every staging branch is a full copy of the network repo (~8k entries, tens of MB once parsed), so the cache keeps
+ *  only the most recently used branches. Unbounded, it grew with every site anyone opened and OOM-killed the
+ *  dashboard (2026-12-07). Single files never go through the tree — see `fetchNetworkFileBase64`. */
+export const TREE_CACHE_MAX = 10;
 const treeCacheStore = new Map<string, { tree: TreeEntry[]; commitSha: string; expiresAt: number }>();
+
+/** Number of branch trees currently held in memory (for tests and diagnostics). */
+export function treeCacheSize(): number {
+  return treeCacheStore.size;
+}
 
 async function getTreeCached(branch?: string): Promise<TreeEntry[]> {
   const ref = branch ?? "main";
   const cached = treeCacheStore.get(ref);
-  if (cached && Date.now() < cached.expiresAt) return cached.tree;
+  if (cached) {
+    // Drop it either way; a fresh entry is re-inserted so it becomes the most recently used.
+    treeCacheStore.delete(ref);
+    if (Date.now() < cached.expiresAt) {
+      treeCacheStore.set(ref, cached);
+      return cached.tree;
+    }
+  }
 
   const octokit = getOctokit();
   const { data: refData } = await octokit.git.getRef({
@@ -111,8 +127,48 @@ async function getTreeCached(branch?: string): Promise<TreeEntry[]> {
     throw new Error(`Tree truncated for ${ref}`);
   }
 
+  // Concurrent misses for the same branch can both land here; delete first so the size check stays honest.
+  treeCacheStore.delete(ref);
+  while (treeCacheStore.size >= TREE_CACHE_MAX) {
+    const oldest = treeCacheStore.keys().next().value;
+    if (oldest === undefined) break;
+    treeCacheStore.delete(oldest);
+  }
   treeCacheStore.set(ref, { tree: tree.tree, commitSha: refData.object.sha, expiresAt: Date.now() + TREE_CACHE_TTL });
   return tree.tree;
+}
+
+/**
+ * Base64 content of one network-repo file, read by path (one small request) — never through the branch tree.
+ * Returns null when the file, the path or the branch doesn't exist. Files over 1 MB come back from the
+ * contents API without content, so those are fetched as a blob by their sha.
+ */
+async function fetchNetworkFileBase64(path: string, branch?: string): Promise<string | null> {
+  const octokit = getOctokit();
+  let data: unknown;
+  try {
+    ({ data } = await octokit.repos.getContent({
+      owner: NETWORK_REPO_OWNER,
+      repo: NETWORK_REPO_NAME,
+      path,
+      ref: branch ?? "main",
+    }));
+  } catch (error: unknown) {
+    if (isNotFoundError(error)) return null;
+    throw error;
+  }
+  // An array means `path` is a directory.
+  if (Array.isArray(data)) return null;
+  const file = data as { type?: string; content?: string; sha?: string };
+  if (file.type !== "file" || !file.sha) return null;
+  if (file.content) return file.content.replace(/\n/g, "");
+
+  const { data: blob } = await octokit.git.getBlob({
+    owner: NETWORK_REPO_OWNER,
+    repo: NETWORK_REPO_NAME,
+    file_sha: file.sha,
+  });
+  return blob.content.replace(/\n/g, "");
 }
 
 /** Return the commit SHA the tree cache is using for a given branch. */
@@ -562,22 +618,8 @@ export async function readFileContent(
     }
   }
 
-  try {
-    const tree = await getTreeCached(branch);
-    const entry = tree.find((f) => f.path === path && f.type === "blob");
-    if (!entry?.sha) return null;
-
-    const octokit = getOctokit();
-    const { data } = await octokit.git.getBlob({
-      owner: NETWORK_REPO_OWNER,
-      repo: NETWORK_REPO_NAME,
-      file_sha: entry.sha,
-    });
-    return Buffer.from(data.content, "base64").toString("utf-8");
-  } catch (error: unknown) {
-    if (isNotFoundError(error)) return null;
-    throw error;
-  }
+  const base64 = await fetchNetworkFileBase64(path, branch);
+  return base64 === null ? null : Buffer.from(base64, "base64").toString("utf-8");
 }
 
 /** Read raw base64 content of a file (for binary assets like images). */
@@ -585,22 +627,7 @@ export async function readFileBase64(
   path: string,
   branch?: string,
 ): Promise<string | null> {
-  try {
-    const tree = await getTreeCached(branch);
-    const entry = tree.find((f) => f.path === path && f.type === "blob");
-    if (!entry?.sha) return null;
-
-    const octokit = getOctokit();
-    const { data } = await octokit.git.getBlob({
-      owner: NETWORK_REPO_OWNER,
-      repo: NETWORK_REPO_NAME,
-      file_sha: entry.sha,
-    });
-    return data.content.replace(/\n/g, "");
-  } catch (error: unknown) {
-    if (isNotFoundError(error)) return null;
-    throw error;
-  }
+  return fetchNetworkFileBase64(path, branch);
 }
 
 /** Read a site's config YAML from the network repo.
@@ -610,24 +637,8 @@ export async function readSiteConfig(
   domain: string,
   branch?: string
 ): Promise<Record<string, unknown> | null> {
-  try {
-    const tree = await getTreeCached(branch);
-    const path = `sites/${domain}/site.yaml`;
-    const entry = tree.find((f) => f.path === path && f.type === "blob");
-    if (!entry?.sha) return null;
-
-    const octokit = getOctokit();
-    const { data } = await octokit.git.getBlob({
-      owner: NETWORK_REPO_OWNER,
-      repo: NETWORK_REPO_NAME,
-      file_sha: entry.sha,
-    });
-    const content = Buffer.from(data.content, "base64").toString("utf-8");
-    return parseYaml(content) as Record<string, unknown>;
-  } catch (error: unknown) {
-    if (isNotFoundError(error)) return null;
-    throw error;
-  }
+  const content = await readFileContent(`sites/${domain}/site.yaml`, branch);
+  return content === null ? null : (parseYaml(content) as Record<string, unknown>);
 }
 
 /** Count articles for a site — lightweight: uses the tree cache.

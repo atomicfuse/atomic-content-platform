@@ -95,17 +95,15 @@ export async function applyReviewDecisions(decisions: {
       const site = index.sites.find((s) => s.domain === domain);
       const branch = site?.staging_branch ?? "main";
 
-      // Force fresh tree read — the tree cache (Infinity TTL) may be stale if
-      // content-pipeline committed new articles since the last dashboard tree
-      // fetch. Without this, readFileContent() returns null for articles that
-      // exist on Git but aren't in the cached tree, silently skipping them.
+      // readFileContent() reads each article by path (always fresh); this only
+      // keeps later tree-based listings of the branch from being stale.
       invalidateTreeCache(branch);
 
       // 1. Update approved articles' frontmatter → status: published
       let actualApproved = 0;
       if (approved.length > 0) {
-        // Read all articles in parallel — each readFileContent() call triggers a
-        // single getBlob() API call (the tree is already cached after the first).
+        // Read all articles in parallel — each readFileContent() call is a
+        // single getContent() API call.
         // Sequential reads were O(N) round-trips which caused 504 Gateway Timeouts
         // on batches of 20+ articles.
         const readResults = await Promise.all(
