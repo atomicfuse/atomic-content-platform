@@ -27,6 +27,7 @@ import { parse as parseYaml } from "yaml";
 // v2 pipeline modules
 import { getContent, getSettings, resolveTopicTagIds } from "./api-client.js";
 import { classifyContent } from "./router.js";
+import { sourceUrlKey } from "./url-key.js";
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_OPENAI_FALLBACK_MODEL } from "../../lib/models.js";
 import { ClaudeGenerator } from "./generators/claude-generator.js";
 import { OpenAIGenerator } from "./generators/openai-generator.js";
@@ -248,14 +249,7 @@ export function ensureTopicTag(
 
 /** Normalize a URL for dedup comparison. @internal Exported for testing. */
 export function normalizeUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.replace(/^www\./, "").toLowerCase();
-    const pathname = u.pathname.replace(/\/+$/, "").toLowerCase();
-    return `${host}${pathname}`;
-  } catch {
-    return url.replace(/\/+$/, "").toLowerCase();
-  }
+  return sourceUrlKey(url);
 }
 
 /** Normalize a title for fuzzy dedup. @internal Exported for testing. */

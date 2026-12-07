@@ -20,4 +20,4 @@
 - Staging branches are full repo copies — delete article files per site branch; production cleanup (KV, Mongo, R2) happens in `publishStagingToProduction`.
 
 ## Follow-ups
-See `docs/notes.md` → "Brand-safety / MFA follow-ups (from 2026-12-01)" and the new bug in `docs/bugs.md`.
+See `docs/notes.md` → "Brand-safety / MFA follow-ups (from 2026-12-01)" and GitHub issues #266 (About pages) and #267 (ad density). The title/body mismatch (108 articles, 104 from the WordPress migration) is not logged as a bug: no further WordPress migrations are planned.
