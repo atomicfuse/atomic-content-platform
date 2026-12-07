@@ -8,6 +8,7 @@
 
 import type { SiteBrief } from "../../types.js";
 import { parseHtmlContent, type ParsedContent } from "./rss.js";
+import { sourceUrlKey } from "./url-key.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -264,16 +265,9 @@ export async function fetchWithFallback(
 // URL normalization
 // ---------------------------------------------------------------------------
 
-/** Normalize a URL for dedup comparison. Strips protocol, www, query, fragment, trailing slash. */
+/** Normalize a URL for dedup comparison (see `sourceUrlKey`). */
 function normalizeUrl(url: string): string {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.replace(/^www\./, "").toLowerCase();
-    const pathname = u.pathname.replace(/\/+$/, "").toLowerCase();
-    return `${host}${pathname}`;
-  } catch {
-    return url.replace(/\/+$/, "").toLowerCase();
-  }
+  return sourceUrlKey(url);
 }
 
 // ---------------------------------------------------------------------------

@@ -112,6 +112,26 @@ describe("normalizeUrl", () => {
   it("handles invalid URLs gracefully", () => {
     expect(normalizeUrl("not-a-url")).toBe("not-a-url");
   });
+
+  it("still drops tracking query strings on normal pages", () => {
+    expect(normalizeUrl("https://www.example.com/article?utm_source=x&fbclid=y")).toBe(
+      "example.com/article",
+    );
+  });
+
+  it("keeps the video id so different YouTube videos are not duplicates", () => {
+    const a = normalizeUrl("https://www.youtube.com/watch?v=vub6s2OFCvQ");
+    const b = normalizeUrl("https://www.youtube.com/watch?v=Mc4I_xwc6Ic");
+    expect(a).toBe("youtube.com/watch?v=vub6s2OFCvQ");
+    expect(b).toBe("youtube.com/watch?v=Mc4I_xwc6Ic");
+    expect(a).not.toBe(b);
+  });
+
+  it("gives the same key to the same video on www, mobile and extra params", () => {
+    const key = "youtube.com/watch?v=vub6s2OFCvQ";
+    expect(normalizeUrl("https://m.youtube.com/watch?v=vub6s2OFCvQ&t=42s")).toBe(key);
+    expect(normalizeUrl("https://youtube.com/watch?feature=share&v=vub6s2OFCvQ")).toBe(key);
+  });
 });
 
 describe("normalizeTitleKey", () => {
