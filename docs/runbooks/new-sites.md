@@ -75,13 +75,36 @@ Agree each site's **main category and 4–5 simple menu topics** with Asaf befor
    - **Check the queue first:** someone may already have run a job for that site.
    - **Thin topics:** `POST /api/agent/generate-dedicated {siteDomain, branch, userPrompt: "For the <Topic> section: <subject>. Tag it <Topic>."}`, one per site at a time, about 45 s apart. Nearly 100% get created.
    - **Counting topics:** the site's category page matches an article by its `topics:` field, otherwise by **any** tag slug (not just the first tag), and counts only **published** articles. Count the same way before deciding a topic is empty.
-3. **Google Analytics.** Each site gets its own GA4 property and web stream. Create it **in the browser**: Claude in Chrome, with the person already signed in to Google Analytics, the same way Majestic and ExpiredDomains are used.
-   1. Go to analytics.google.com → **Admin** → **Create** → **Property**, in the team's GA account.
-   2. Property name = the domain (e.g. `wagnotes.com`). Use the same time zone and currency as the existing network properties (open one to check).
-   3. Business details and objectives: pick the closest options (content / ads). They don't affect tracking.
-   4. Data collection: **Web** → stream URL `https://<domain>`, stream name = the domain. Keep enhanced measurement on.
-   5. Copy the **Measurement ID** (`G-…`) from the stream page.
-   6. Never sign in, change account settings or accept terms on the person's behalf. If Google shows a terms or consent screen, stop and let the person click it.
+3. **Google Analytics** (browser, in the person's signed-in Chrome; written from what Claude Cowork did in December 2026). Each site gets its own GA4 property and web stream.
+   1. **Login:** use `accounts@ngcdigital.io`. Chrome defaults to a personal Google login that has no GA accounts, so add `?authuser=accounts@ngcdigital.io` to every analytics.google.com and tagmanager.google.com URL.
+   2. **Account:** always the **ATL Content Network** GA account (ID `328395426`). The other accounts on that login (AtomicLabs.io, NGC Digital, DAZZR) are not used for these sites.
+   3. **Create page:** `https://analytics.google.com/analytics/web/?authuser=accounts@ngcdigital.io&r=1#/a328395426p558508368/admin/property/create`. Change the `r=` number on each load (r=1, r=2, …): if only the part after `#` changes, the page doesn't reload.
+   4. **Property name:** the bare domain in lowercase, with no www and no https, e.g. `soulgumbo.com` (and `culturesidenotes.com` even if written "CultureSideNotes.com").
+   5. **Time zone and currency:** United States, Los Angeles time, and US Dollar. Both are already the defaults, so just confirm. **If a site clearly targets another country** (e.g. a French site), ask before using the US defaults.
+   6. **Next → Business details:** Industry = **Other Business Activity**, Business size = **Small (1 to 10 employees)**. GA requires a size. Next.
+   7. **Business objectives:** tick only **Other business objectives** → **Create**.
+   8. **Start collecting data → Web.**
+   9. **Web stream:** keep the `https://` dropdown and type `www.<domain>`, so the URL is `https://www.<domain>` (www is wanted). Stream name = the bare domain. Leave Enhanced measurement on. **Create & continue.**
+   10. A "Set up a Google tag" panel opens. Close it; the property is done.
+   11. **Measurement ID:**
+       1. Find the property ID with the account/property picker (top left). Search each domain on its own, because broad searches like ".com" are capped and miss properties.
+       2. Check each domain appears **only once**. Two results mean a duplicate property was created.
+       3. Open `…#/a328395426p<PROPERTY_ID>/admin/streams/table/` → click the stream → the Measurement ID `G-XXXXXXXXXX` is at the top right of "Web stream details".
+   12. **Copy the ID as text, never from a screenshot** (0/O mix-ups). Read it from the page with JavaScript (a `G-[A-Z0-9]+` regex over `document.body.innerText`), and in the same read check that the stream name and URL match the domain.
+   13. **Give the person plain text, not a table**, one domain per pair of lines:
+       ```
+       domain.com
+       G-XXXXXXXXXX
+       ```
+       Tag IDs, only if asked: older properties have a `GT-` ID. Properties created from late November 2026 get a `GTM-` container ID instead, found on the property's container page in Tag Manager (Accounts filter = "Inherited access").
+
+   **Traps:**
+   - The first text typed into Property name after the page loads often doesn't land. Read the input's value back before **Next**, and retype if it's empty.
+   - **Next** can register before the name, which leaves the form on step 1. Check you're on Business details before picking the industry.
+   - Locate the dropdown, checkbox, Create button and stream fields again on each screen. References from an earlier screen don't carry over.
+   - Google sometimes shows **"Verify it's you"**. Claude can't do that step: stop and ask the person to verify in Chrome, then continue.
+   - Tag Manager's "Google tags" tab is gone. Use the GA stream details page for Measurement IDs.
+   - Never sign in, change account settings or accept terms on the person's behalf.
 
    Later, optional: the MCP tool `create_ga4_property` can do this server-side once the dashboard's service account is an Editor on the GA account.
    **Settings:** `POST /api/sites/save {domain, configUpdates: {tracking: {ga4: "G-…"}}}` and `{configUpdates: {groups: ["ready"]}}`. A 500 "not a fast forward" happens while image commits land, so just retry.
