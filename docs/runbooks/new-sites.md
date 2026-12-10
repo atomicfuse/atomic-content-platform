@@ -75,7 +75,8 @@ Agree each site's **main category and 4–5 simple menu topics** with Asaf befor
    - **Check the queue first:** someone may already have run a job for that site.
    - **Thin topics:** `POST /api/agent/generate-dedicated {siteDomain, branch, userPrompt: "For the <Topic> section: <subject>. Tag it <Topic>."}`, one per site at a time, about 45 s apart. Nearly 100% get created.
    - **Counting topics:** the site's category page matches an article by its `topics:` field, otherwise by **any** tag slug (not just the first tag), and counts only **published** articles. Count the same way before deciding a topic is empty.
-3. **Settings:** `POST /api/sites/save {domain, configUpdates: {tracking: {ga4: "G-…"}}}` and `{configUpdates: {groups: ["ready"]}}`. A 500 "not a fast forward" happens while image commits land, so just retry.
+3. **Google Analytics:** each site gets its own **GA4 property + web stream**. Today these are created by hand (Asaf used Claude Cowork in the GA admin): property name = the domain, one web stream for `https://<domain>`. Copy the Measurement ID (`G-…`). The planned MCP tool `create_ga4_property` will do this through the GA Admin API.
+   **Settings:** `POST /api/sites/save {domain, configUpdates: {tracking: {ga4: "G-…"}}}` and `{configUpdates: {groups: ["ready"]}}`. A 500 "not a fast forward" happens while image commits land, so just retry.
 4. **Header sizes** (the look Asaf set on bbsdoorgames): `theme_logo_height: 62`, `theme_logo_height_footer: 76`, `theme_menu_item_font_size: 15`. Use logo 56 for long names such as comebackradio and sunsetfare.
    - **Always check** at 1024, 1280 and 1440 px that the menu items stay on one line, aren't trimmed and aren't crowded.
    - Below 768 px the nav is hidden; that's expected.
