@@ -9,14 +9,11 @@ import {
   updateSiteInIndex,
   addSitesToIndex,
   createBranch,
-  getBranchHeadSha,
-  resetBranchToMainIfUnchanged,
   branchExists,
   triggerWorkflowViaPush,
   readFileBase64,
   readFileContent,
   commitNetworkFiles,
-  copySiteTreeToMain,
 } from "@/lib/github";
 import {
   listZones,
@@ -28,10 +25,8 @@ import {
   getKVEntry,
   listKVKeys,
   bulkPutKV,
-  bulkDeleteKV,
-  deleteR2Objects,
 } from "@/lib/cloudflare";
-import { workerPreviewUrl, getKvNamespaces, R2_BUCKET_PROD } from "@/lib/constants";
+import { workerPreviewUrl, getKvNamespaces } from "@/lib/constants";
 import type { WizardFormData, DashboardSiteEntry, TopicV2 } from "@/types/dashboard";
 import { requestTopicsFromGemini, type TopicSuggestionContext } from "@/lib/topic-suggestions";
 import { revalidatePath } from "next/cache";
@@ -56,12 +51,17 @@ import { fetchBlacklistedDomains } from "@/lib/domains-dashboard";
 import { readHiddenDomains } from "@/lib/hidden-domains";
 import { upsertSiteConfig } from "@/lib/db/site-configs";
 import { upsertDashboardIndexEntry, updateDashboardIndexEntry } from "@/lib/db/dashboard-index";
-import { deleteArticlesMeta } from "@/lib/db/articles";
 import {
   buildWizardSiteSections,
   wizardDataForTemplate,
   wizardDisplayVertical,
 } from "@/lib/wizard-site-sections";
+import { requireRole } from "@/lib/access";
+import {
+  cleanupDeletedArticles,
+  publishSiteToMain,
+  publishStagingToProductionCore,
+} from "@/lib/publish-staging";
 
 interface StagingResult {
   stagingUrl: string;
@@ -74,6 +74,7 @@ interface StagingResult {
 export async function createSiteAndBuildStaging(
   formData: WizardFormData
 ): Promise<StagingResult> {
+  await requireRole("editor");
   // G5: a Grid site never generates articles — clear every content-agent
   // field (topics, tone, audiences, schedule, …) so nothing left over from
   // an earlier pass through the Modern steps reaches site.yaml, skill.md,
@@ -397,101 +398,12 @@ ${data.contentGuidelines || "Follow standard editorial guidelines."}
 }
 
 /**
- * Publish a single site's files from staging to main.
- *
- * Instead of merging the entire staging branch (which drags in stale
- * copies of OTHER sites' files), we copy only sites/{domain}/ from
- * the staging branch's tree to main using blob SHA references.
- */
-/** Returns the slugs of articles that were deleted on staging (and now removed from main). */
-async function mergeOrCopySiteToMain(
-  domain: string,
-  stagingBranch: string,
-  commitMessage: string,
-): Promise<string[]> {
-  // Uses the Git Tree API: one recursive tree fetch to get all blob SHAs,
-  // then creates a new commit on main referencing those SHAs directly.
-  // This is O(1) reads instead of O(N) per-file reads, avoiding gateway
-  // timeouts on sites with 100+ articles.
-  return copySiteTreeToMain(domain, stagingBranch, commitMessage);
-}
-
-const PUBLISH_ATTEMPTS = 3;
-
-/**
- * Copy staging → main, then point staging at main — without losing commits that land on staging
- * meanwhile (n8n hero-image callbacks keep arriving after generation). If staging moved during the
- * copy, copy again; if it keeps moving, leave it as is (its extra commits go out with the next
- * publish). Returns every deleted article slug seen across attempts, for the production cleanup.
- */
-async function publishSiteToMain(domain: string, stagingBranch: string, commitMessage: string): Promise<string[]> {
-  const deleted = new Set<string>();
-  for (let attempt = 1; attempt <= PUBLISH_ATTEMPTS; attempt++) {
-    const stagingSha = await getBranchHeadSha(stagingBranch);
-    for (const slug of await mergeOrCopySiteToMain(domain, stagingBranch, commitMessage)) deleted.add(slug);
-    if (await resetBranchToMainIfUnchanged(stagingBranch, stagingSha)) return [...deleted];
-    console.warn(`[wizard] ${stagingBranch} changed during publish (attempt ${attempt}) — copying again`);
-  }
-  console.warn(`[wizard] ${stagingBranch} kept changing during publish — left as is; nothing lost, the next publish includes the rest`);
-  return [...deleted];
-}
-
-/** Best-effort cleanup of deleted articles after publishing to production.
- *  Order: prod KV → MongoDB → R2 images (R2 last so the live site never
- *  shows broken images if an earlier step fails). */
-async function cleanupDeletedArticles(
-  domain: string,
-  deletedSlugs: string[],
-  stagingBranch?: string,
-): Promise<void> {
-  if (deletedSlugs.length === 0) return;
-
-  console.log(
-    `[wizard] Cleaning up ${deletedSlugs.length} deleted articles for ${domain}`,
-  );
-
-  // Step 4: Delete from production KV (article stops being served)
-  let prodKvOk = true;
-  try {
-    const kv = getKvNamespaces(domain);
-    const kvKeys = deletedSlugs.map((slug) => `article:${domain}:${slug}`);
-    await bulkDeleteKV(kv.prod, kvKeys, domain);
-  } catch (err) {
-    prodKvOk = false;
-    console.warn(
-      `[wizard] Failed to delete prod KV entries for ${domain}:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
-
-  // If prod KV deletion failed the articles are still being served —
-  // skip MongoDB + R2 to avoid broken images on the live site.
-  if (!prodKvOk) return;
-
-  // Step 5: Delete from MongoDB — both main and staging branch records (soft-fail)
-  await deleteArticlesMeta(domain, deletedSlugs, "main");
-  if (stagingBranch) {
-    await deleteArticlesMeta(domain, deletedSlugs, stagingBranch);
-  }
-
-  // Step 6: Delete R2 images last
-  try {
-    const keys = deletedSlugs.map((s) => `${domain}/assets/images/${s}.webp`);
-    await deleteR2Objects(R2_BUCKET_PROD, keys, domain);
-  } catch (err) {
-    console.warn(
-      `[wizard] Failed to delete R2 images for ${domain}:`,
-      err instanceof Error ? err.message : err,
-    );
-  }
-}
-
-/**
  * Merge staging branch to main and update status to Ready.
  * The staging branch is KEPT (reset to main HEAD) so future edits
  * still go through the staging → preview → approve flow.
  */
 export async function goLive(domain: string): Promise<void> {
+  await requireRole("editor");
   // 1. Read dashboard index to get the site entry
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
@@ -529,30 +441,12 @@ export async function goLive(domain: string): Promise<void> {
 /**
  * Publish staged edits to production for an already-live/ready site.
  * Merges staging → main, then resets staging branch to main HEAD.
+ * The body lives in `publishStagingToProductionCore` (lib/publish-staging.ts)
+ * for server callers with no browser session.
  */
 export async function publishStagingToProduction(domain: string): Promise<void> {
-  const index = await readDashboardIndex();
-  const site = index.sites.find((s) => s.domain === domain);
-  if (!site) throw new Error(`Site ${domain} not found in dashboard index`);
-
-  const stagingBranch = site.staging_branch;
-  if (!stagingBranch) {
-    throw new Error(`No staging branch found for ${domain}`);
-  }
-
-  // Step 3: Copy staging → main (additions + deletions via tree copy), then point staging at main
-  // (clean slate for the next edit cycle) — never wiping commits that land on staging mid-publish.
-  const deletedSlugs = await publishSiteToMain(
-    domain,
-    stagingBranch,
-    `site(${domain}): publish staging edits to production`,
-  );
-
-  // Steps 4-6: Clean up deleted articles (prod KV → MongoDB → R2 images)
-  await cleanupDeletedArticles(domain, deletedSlugs, stagingBranch);
-
-  revalidatePath("/");
-  revalidatePath(`/sites/${domain}`);
+  await requireRole("editor");
+  await publishStagingToProductionCore(domain);
 }
 
 /**
@@ -561,6 +455,7 @@ export async function publishStagingToProduction(domain: string): Promise<void> 
  * Returns the staging branch name.
  */
 export async function ensureStagingBranch(domain: string): Promise<string> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site) throw new Error(`Site ${domain} not found in dashboard index`);
@@ -601,6 +496,7 @@ export async function ensureStagingBranch(domain: string): Promise<string> {
 export async function getAvailableZones(): Promise<
   Array<{ domain: string; zoneId: string }>
 > {
+  await requireRole("viewer");
   const [assetsZones, dev1Zones, index, blacklisted, hidden] = await Promise.all([
     listZones(),
     listZones("financenewsbase"), // any Dev1 domain triggers Dev1 creds
@@ -734,6 +630,7 @@ export async function attachCustomDomain(
   customDomain: string,
   zoneId: string,
 ): Promise<{ success: true }> {
+  await requireRole("editor");
   // --- Step 1: Write to dashboard-index ---
   // EC-7: Read fresh (bypass 30s TTL cache) to minimise the race window
   // where two users attach the same custom domain concurrently.
@@ -927,6 +824,7 @@ export async function attachCustomDomain(
 export async function detachCustomDomain(
   domain: string,
 ): Promise<{ success: true }> {
+  await requireRole("editor");
   // --- Step 1: Read current state ---
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
@@ -993,6 +891,7 @@ export async function saveStagingPreview(
   url: string,
   label: string
 ): Promise<void> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site) throw new Error(`Site ${domain} not found`);
@@ -1082,6 +981,7 @@ export interface StagingSiteConfig {
 export async function readStagingConfig(
   domain: string
 ): Promise<StagingSiteConfig | null> {
+  await requireRole("viewer");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site?.staging_branch) return null;
@@ -1136,6 +1036,7 @@ export async function updateStagingSite(
   domain: string,
   updates: Partial<StagingSiteConfig>
 ): Promise<void> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site?.staging_branch) throw new Error("No staging branch for this site");
@@ -1238,6 +1139,7 @@ export async function generateLogoPreview(
   domain: string,
   options: { retryForContrast?: boolean } = {},
 ): Promise<{ logo: string | null; model: string | null; contrast: number | null; lowContrast: boolean; footerNeeded: boolean }> {
+  await requireRole("editor");
   if (!process.env.OPENAI_API_KEY && !process.env.GEMINI_API_KEY) throw new Error("No image model configured (OPENAI_API_KEY or GEMINI_API_KEY)");
   const ctx = await loadLogoContext(domain);
   const generated = await generateLogo(ctx.siteName, ctx.vertical, ctx.audience, ctx.headerBg, ctx.colors, {
@@ -1266,6 +1168,7 @@ export async function generateLogoExtras(
   logoBase64: string,
   options: { generateFooterVariant?: boolean } = {},
 ): Promise<{ favicon: string | null; footerLogo: string | null }> {
+  await requireRole("editor");
   const { generateFooterVariant = true } = options;
   const ctx = await loadLogoContext(domain);
   const logo = Buffer.from(logoBase64, "base64");
@@ -1291,6 +1194,7 @@ export async function saveAllStagingEdits(
   configUpdates: Partial<StagingSiteConfig> | null,
   logoBase64: string | null
 ): Promise<void> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site?.staging_branch) throw new Error("No staging branch for this site");
@@ -1382,6 +1286,7 @@ export async function uploadStagingLogo(
   domain: string,
   base64Data: string
 ): Promise<void> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site?.staging_branch) throw new Error("No staging branch for this site");
@@ -1433,6 +1338,7 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models
  * the wizard can say so instead of showing the same defaults again.
  */
 export async function suggestTopics(context: TopicSuggestionContext, avoid: string[] = []): Promise<string[]> {
+  await requireRole("viewer");
   const geminiKey = process.env.GEMINI_API_KEY;
   const fallback = (): string[] => (avoid.length > 0 ? [] : getFallbackTopics(context.siteName, context.vertical, context.theme));
   if (!geminiKey) {

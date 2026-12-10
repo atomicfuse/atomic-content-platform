@@ -32,6 +32,13 @@ export default defineConfig({
 
   vite: {
     plugins: [tailwindcss()],
+    resolve: {
+      // shared-types ships CJS in dist/, which Rollup can't read named value exports from;
+      // bundle its TypeScript source instead.
+      alias: {
+        '@atomic-platform/shared-types': join(__dirname, '..', 'shared-types', 'src', 'index.ts'),
+      },
+    },
     define: {
       'import.meta.env.SITE_DOMAIN': JSON.stringify(SITE_DOMAIN),
       'import.meta.env.SITE_NAME': JSON.stringify(SITE_NAME),

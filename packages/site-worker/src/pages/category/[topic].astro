@@ -10,6 +10,7 @@ import { env } from 'cloudflare:workers';
 import { getConfig, getSiteId, isPreviewMode, getCanonicalDomain, isStagingEnv } from '../../lib/config';
 import { articleIndexKey, type ArticleIndexEntry } from '../../lib/kv-schema';
 import { isVisibleArticle } from '../../utils/article-status';
+import { articleBelongsToTopic } from '@atomic-platform/shared-types';
 
 const { topic: topicSlug } = Astro.params;
 if (!topicSlug) return new Response('Not found', { status: 404 });
@@ -29,21 +30,6 @@ const allTopics: string[] = config.brief?.topics ?? [];
 const displayName =
   allTopics.find((t) => t.toLowerCase().replace(/\s+/g, '-') === topicSlug.toLowerCase()) ??
   topicSlug.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-
-// Returns true if the article belongs to the given topic page.
-// New model: article frontmatter carries an explicit `topics` array.
-// Legacy model: falls back to tag-slug matching.
-function articleBelongsToTopic(a: ArticleIndexEntry, slug: string, displayName: string): boolean {
-  if (Array.isArray(a.topics) && a.topics.length > 0) {
-    return a.topics.some(
-      (n) =>
-        n.toLowerCase().replace(/\s+/g, '-') === slug.toLowerCase() ||
-        n.toLowerCase() === displayName.toLowerCase(),
-    );
-  }
-  // Legacy model: tag-slug match.
-  return a.tags.some((t) => t.toLowerCase().replace(/\s+/g, '-') === slug.toLowerCase());
-}
 
 // Fetch & filter articles by tag
 const allArticles =

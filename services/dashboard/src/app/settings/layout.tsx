@@ -7,6 +7,7 @@ const TABS = [
   { label: "General Scheduler", href: "/settings/scheduler" },
   { label: "Scheduler Log", href: "/settings/scheduler-log" },
   { label: "Email", href: "/settings/email" },
+  { label: "Access", href: "/settings/access" },
 ] as const;
 
 export default function SettingsLayout({

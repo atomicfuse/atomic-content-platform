@@ -26,6 +26,8 @@ BULK_IMAGE_API_KEY=your-secret-key-here
 
 Ask your admin for the current key value, or generate a new one with `openssl rand -hex 32`.
 
+**Dashboard proxy calls** (`/api/agent/bulk-generate-images` on the dashboard host) also require `Authorization: Bearer <token>`. Ask an admin for a service token. Direct calls to the content pipeline on `localhost:5000` only need `X-API-Key`.
+
 ## Endpoints
 
 ### Content Pipeline (direct)

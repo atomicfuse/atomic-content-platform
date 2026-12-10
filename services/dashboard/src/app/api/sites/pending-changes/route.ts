@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Octokit } from "@octokit/rest";
 import { getDashboardIndex as readDashboardIndex } from "@/lib/db/dashboard-index";
-import { NETWORK_REPO_OWNER, NETWORK_REPO_NAME } from "@/lib/constants";
+import { comparePendingForSite } from "@/lib/pending-scan";
 import {
   isPublishEligible,
-  summarisePendingFiles,
   type PendingChangesResponse,
   type PendingScanError,
   type PendingSite,
@@ -12,7 +11,6 @@ import {
 import type { DashboardSiteEntry } from "@/types/dashboard";
 
 const SCAN_CONCURRENCY = 5;
-const COMPARE_TIMEOUT_MS = 20_000;
 
 /**
  * GET /api/sites/pending-changes[?domain=<domain>]
@@ -61,22 +59,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   async function scanOne(i: number): Promise<void> {
     const site = candidates[i]!;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), COMPARE_TIMEOUT_MS);
     try {
-      const compare = octokit.repos.compareCommitsWithBasehead({
-        owner: NETWORK_REPO_OWNER,
-        repo: NETWORK_REPO_NAME,
-        basehead: `main...${site.staging_branch}`,
-        request: { signal: controller.signal },
-      });
-      const timeout = new Promise<never>((_, reject) => {
-        controller.signal.addEventListener("abort", () =>
-          reject(new Error(`Timed out after ${COMPARE_TIMEOUT_MS / 1000}s comparing staging to main`)),
-        );
-      });
-      const { data } = await Promise.race([compare, timeout]);
-      const summary = summarisePendingFiles(site.domain, data.files ?? []);
+      const summary = await comparePendingForSite(octokit, site.domain, site.staging_branch!);
       if (summary.files.length > 0) {
         results[i] = { domain: site.domain, status: site.status, ...summary };
       }
@@ -86,8 +70,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
         domain: site.domain,
         message: err instanceof Error ? err.message : "Failed to compare staging to main",
       };
-    } finally {
-      clearTimeout(timer);
     }
   }
 

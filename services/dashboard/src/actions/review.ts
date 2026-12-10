@@ -1,5 +1,6 @@
 "use server";
 
+import { requireRole } from "@/lib/access";
 import { getDashboardIndex as readDashboardIndex } from "@/lib/db/dashboard-index";
 import { readArticlesFromDb } from "@/lib/db/articles";
 import {
@@ -32,6 +33,7 @@ export interface ReviewArticle extends ArticleEntry {
 }
 
 export async function getReviewQueue(): Promise<ReviewArticle[]> {
+  await requireRole("viewer");
   const index = await readDashboardIndex();
 
   const reviewArticles: ReviewArticle[] = [];
@@ -72,6 +74,7 @@ export async function applyReviewDecisions(decisions: {
   approved: Array<{ domain: string; slug: string }>;
   rejected: Array<{ domain: string; slug: string }>;
 }): Promise<{ summary: string; error?: string }> {
+  await requireRole("editor");
   try {
     const index = await readDashboardIndex();
 

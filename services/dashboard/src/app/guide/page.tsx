@@ -41,6 +41,8 @@ const GUIDE_PAGES = [
   { slug: "27-trending-no-ads", title: "Ad-Free Links (?trending)" },
   { slug: "28-mock-ads-preview", title: "Mock-Ad Preview (?mockads)" },
   { slug: "29-cookie-consent", title: "Cookie Consent" },
+  { slug: "30-access", title: "Access & Approved People" },
+  { slug: "31-site-platform-mcp", title: "Site Platform MCP (Claude)" },
 ];
 
 export default function GuidePage(): React.ReactElement {

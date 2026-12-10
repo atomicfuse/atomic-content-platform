@@ -1,9 +1,13 @@
 "use client";
 
+import { Suspense } from "react";
 import { signIn } from "next-auth/react";
+import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
+import { safeCallbackPath } from "@/lib/safe-callback";
 
-export default function SignInPage(): React.ReactElement {
+function SignInContent(): React.ReactElement {
+  const callbackUrl = safeCallbackPath(useSearchParams().get("callbackUrl"));
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)]">
       <div className="text-center space-y-6">
@@ -12,12 +16,12 @@ export default function SignInPage(): React.ReactElement {
             Atomic <span className="text-cyan">Network</span>
           </h1>
           <p className="text-[var(--text-secondary)] mt-2">
-            Sign in with your @atomiclabs.io account
+            Sign in with your Google account
           </p>
         </div>
         <Button
           onClick={(): void => {
-            void signIn("google", { callbackUrl: "/" });
+            void signIn("google", { callbackUrl });
           }}
           size="lg"
         >
@@ -43,5 +47,13 @@ export default function SignInPage(): React.ReactElement {
         </Button>
       </div>
     </div>
+  );
+}
+
+export default function SignInPage(): React.ReactElement {
+  return (
+    <Suspense fallback={null}>
+      <SignInContent />
+    </Suspense>
   );
 }

@@ -1,23 +1,11 @@
 import { getDashboardIndex as readDashboardIndex } from "@/lib/db/dashboard-index";
 import type { DashboardIndex } from "@/types/dashboard";
+import { headers } from "next/headers";
+import { internalFetchJson } from "@/lib/internal-fetch";
 import OpsDashboard from "@/components/ops/OpsDashboard";
 
 /** No automatic revalidation — data refreshed only on user action. */
 export const dynamic = "force-dynamic";
-
-async function fetchJson(path: string): Promise<Record<string, unknown>> {
-  const base = process.env.NEXTAUTH_URL ?? "http://localhost:3001";
-  try {
-    const resp = await fetch(`${base}${path}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!resp.ok) return {};
-    return await resp.json();
-  } catch {
-    return {};
-  }
-}
 
 /** Read dashboard-index with a strict timeout so rate limits don't block the page. */
 async function safeReadIndex(): Promise<DashboardIndex> {
@@ -34,14 +22,15 @@ async function safeReadIndex(): Promise<DashboardIndex> {
 }
 
 export default async function DashboardPage(): Promise<React.ReactElement> {
+  const cookie = (await headers()).get("cookie");
   const [index, stats, checks, costs, attention, r2, review] = await Promise.all([
     safeReadIndex(),
-    fetchJson("/api/site-stats"),
-    fetchJson("/api/site-checks"),
-    fetchJson("/api/site-costs"),
-    fetchJson("/api/attention"),
-    fetchJson("/api/r2-usage"),
-    fetchJson("/api/review?pageSize=1"),
+    internalFetchJson("/api/site-stats", cookie),
+    internalFetchJson("/api/site-checks", cookie),
+    internalFetchJson("/api/site-costs", cookie),
+    internalFetchJson("/api/attention", cookie),
+    internalFetchJson("/api/r2-usage", cookie),
+    internalFetchJson("/api/review?pageSize=1", cookie),
   ]);
 
   return (

@@ -5,10 +5,10 @@ import type { PendingSite } from "@/lib/pending-changes";
 
 afterEach(cleanup);
 
-// The real server action is never loaded: nothing in this file can publish.
+// The real publish path is never loaded: nothing in this file can publish.
 const publishMock = vi.fn<(domain: string) => Promise<void>>();
-vi.mock("@/actions/wizard", () => ({
-  publishStagingToProduction: (domain: string) => publishMock(domain),
+vi.mock("@/lib/publish-staging", () => ({
+  publishStagingToProductionCore: (domain: string) => publishMock(domain),
 }));
 
 import { BulkPublishModal } from "../BulkPublishModal";

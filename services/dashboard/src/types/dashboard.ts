@@ -139,6 +139,10 @@ export interface ArticleEntry {
   };
   qualityNote?: string;
   reviewerNotes?: string;
+  /** Frontmatter `tags` (legacy topic model). */
+  tags?: string[];
+  /** Frontmatter `topics` (menu topics on per-topic sites). */
+  topics?: string[];
 }
 
 export interface WizardFormData {

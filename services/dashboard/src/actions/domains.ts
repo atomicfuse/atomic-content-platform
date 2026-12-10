@@ -1,5 +1,6 @@
 "use server";
 
+import { requireRole } from "@/lib/access";
 import { revalidatePath } from "next/cache";
 import { listZones } from "@/lib/cloudflare";
 import { getDashboardIndex as readDashboardIndex } from "@/lib/db/dashboard-index";
@@ -18,6 +19,7 @@ const DOMAIN_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 /** Fetch all Cloudflare zones and cross-reference with dashboard index to find connections. */
 export async function fetchDomains(): Promise<DomainEntry[]> {
+  await requireRole("viewer");
   const [assetsZones, dev1Zones, index, hidden] = await Promise.all([
     listZones(),
     listZones("financenewsbase"),
@@ -55,6 +57,7 @@ export async function setDomainHiddenAction(
   domain: string,
   hidden: boolean,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  await requireRole("editor");
   const name = domain.trim().toLowerCase();
   if (!DOMAIN_NAME.test(name)) return { ok: false, error: `Invalid domain: ${domain}` };
   try {

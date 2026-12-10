@@ -9,6 +9,9 @@ export const COLLECTIONS = {
   groupConfigs: "group_configs",
   overrideConfigs: "override_configs",
   schedulerConfig: "scheduler_config",
+  approvedUsers: "approved_users",
+  authGateEvents: "auth_gate_events",
+  authGateSettings: "auth_gate_settings",
 } as const;
 
 /** Ensure indexes exist. Call once at startup or from backfill script. */
@@ -33,4 +36,14 @@ export async function ensureReadLayerIndexes(db: Db): Promise<void> {
 
   const overrideConfigs = db.collection(COLLECTIONS.overrideConfigs);
   await overrideConfigs.createIndex({ overrideId: 1 }, { unique: true });
+
+  const approvedUsers = db.collection(COLLECTIONS.approvedUsers);
+  await approvedUsers.createIndex({ email: 1 }, { unique: true });
+
+  const authGateEvents = db.collection(COLLECTIONS.authGateEvents);
+  await authGateEvents.createIndex({ who: 1, path: 1, day: 1 }, { unique: true });
+  await authGateEvents.createIndex(
+    { last_seen: 1 },
+    { expireAfterSeconds: 30 * 24 * 60 * 60 },
+  );
 }
