@@ -14,6 +14,10 @@ Orientation for Claude Code sessions. Read this before touching code. For full a
 
 Atomic Content Network Platform — multi-tenant content network for ad-monetized sites. Turborepo/pnpm monorepo with two CloudGrid services plus a multi-tenant Astro Worker (`site-worker`) serving all sites from KV + R2. Production traffic flows through `atl-sites-workers-manager` (routing Worker) which delegates to `atomic-site-worker` via Service Binding.
 
+## Runbooks
+
+- **New domains → live sites → backlink redirects:** `docs/runbooks/new-sites.md`. Follow it for "find/vet domains", "create sites for these domains", "fill topics", "make it live" or "redirect the backlinks". It covers ExpiredDomains account safety, vetting, site targets, wizard traps, the Cloudflare CSV format, and the Slack rules.
+
 ## Two Repos
 
 | Repo | Contents |
