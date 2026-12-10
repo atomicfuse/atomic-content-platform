@@ -40,6 +40,17 @@ describe("getMongoDb", () => {
     await expect(getMongoDb()).rejects.toThrow("MONGODB_URL");
   });
 
+  it("uses a small pool: the middleware and app bundles each hold a client", async () => {
+    const { MongoClient } = await import("mongodb");
+    const { getMongoDb } = await import("../mongo.js");
+    await getMongoDb();
+    expect(MongoClient).toHaveBeenLastCalledWith("mongodb://localhost:27017/test_db", {
+      serverSelectionTimeoutMS: 5_000,
+      maxPoolSize: 10,
+      minPoolSize: 0,
+    });
+  });
+
   it("memoizes — returns same promise on second call", async () => {
     const { getMongoDb } = await import("../mongo.js");
     const db1 = await getMongoDb();

@@ -719,6 +719,8 @@ export async function readArticles(domain: string, branch?: string): Promise<Art
             scoreBreakdown: frontmatter.score_breakdown as ArticleEntry["scoreBreakdown"],
             qualityNote: frontmatter.quality_note as string | undefined,
             reviewerNotes: frontmatter.reviewer_notes as string | undefined,
+            tags: frontmatterStringList(frontmatter.tags),
+            topics: frontmatterStringList(frontmatter.topics),
           } as ArticleEntry;
         }),
       ),
@@ -1388,6 +1390,13 @@ function isNotFoundError(error: unknown): boolean {
     "status" in error &&
     (error as { status: number }).status === 404
   );
+}
+
+/** A frontmatter list (`tags`, `topics`) as strings; a single string counts as one item. */
+function frontmatterStringList(value: unknown): string[] | undefined {
+  if (typeof value === "string") return value.trim() ? [value] : [];
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((v): v is string => typeof v === "string");
 }
 
 function extractFrontmatter(

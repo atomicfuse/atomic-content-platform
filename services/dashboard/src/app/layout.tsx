@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ThemeProvider } from "next-themes";
 import { Nunito } from "next/font/google";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { AuthSessionProvider } from "@/components/layout/AuthSessionProvider";
 import { ToastProvider } from "@/components/ui/Toast";
 import "./globals.css";
 
@@ -29,12 +30,14 @@ export default function RootLayout({
           defaultTheme="dark"
           enableSystem={false}
         >
-          <ToastProvider>
-            <div className="flex h-screen overflow-hidden">
-              <Sidebar />
-              <main className="flex-1 overflow-y-auto p-6">{children}</main>
-            </div>
-          </ToastProvider>
+          <AuthSessionProvider>
+            <ToastProvider>
+              <div className="flex h-screen overflow-hidden">
+                <Sidebar />
+                <main className="flex-1 overflow-y-auto p-6">{children}</main>
+              </div>
+            </ToastProvider>
+          </AuthSessionProvider>
         </ThemeProvider>
       </body>
     </html>

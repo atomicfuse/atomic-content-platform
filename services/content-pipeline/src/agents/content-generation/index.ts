@@ -223,6 +223,7 @@ async function handleRequest(
         triggeredBy: string;
         branch?: string;
         count?: number;
+        topic?: string;
         articlesCreated: number;
         articlesErrored: number;
         totalResults: number;
@@ -267,6 +268,7 @@ async function handleRequest(
             triggeredBy?: string;
             branch?: string;
             count?: number;
+            topicName?: string;
           } | undefined;
 
           jobSummaries.push({
@@ -277,6 +279,7 @@ async function handleRequest(
             triggeredBy: data?.triggeredBy ?? "unknown",
             branch: data?.branch,
             count: data?.count,
+            topic: data?.topicName,
             articlesCreated: results.filter((r) => r.status === "created").length,
             articlesErrored: results.filter((r) => r.status === "error").length,
             totalResults: results.length,
@@ -386,11 +389,11 @@ async function handleRequest(
     }
     const state = await job.getState();
     if (state === "completed") {
-      sendJson(res, 200, { status: "completed", result: job.returnvalue as unknown as Record<string, unknown> });
+      sendJson(res, 200, { status: "completed", result: job.returnvalue as unknown as Record<string, unknown>, progress: job.progress });
     } else if (state === "failed") {
-      sendJson(res, 200, { status: "failed", error: job.failedReason, attempts: job.attemptsMade });
+      sendJson(res, 200, { status: "failed", error: job.failedReason, attempts: job.attemptsMade, progress: job.progress });
     } else {
-      sendJson(res, 200, { status: state, attempts: job.attemptsMade });
+      sendJson(res, 200, { status: state, attempts: job.attemptsMade, progress: job.progress });
     }
     return;
   }

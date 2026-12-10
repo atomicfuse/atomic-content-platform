@@ -8,4 +8,5 @@ export { LAYOUT_DEFAULTS } from "./config.js";
 export type { AdPlaceholderHeights, OverrideConfig, InlineAdConfig, SimpleMergeMode, ScriptsMergeMode, AdsConfigMergeMode, AdsTxtMergeMode, MergeMode, } from "./monetization.js";
 export type { GridStoryMode, GridExternalStoryMode, ExternalStoryRecord, ExternalIndexEntry, ExternalBundleIndex, GridTopic, ResolvedGridTopic, GridPin, GridHiddenStory, GridConfig, ResolvedGridConfig, GridCardConfig, ResolvedGridCardConfig, NetworkDirectorySite, NetworkDirectory, GridSummaryRecord, GridSummaryStatus, GridExclusionReason, GridSourceStatus, GridPoolItem, GridInactivePin, GridPoolResponse, } from "./grid.js";
 export { GRID_DEFAULTS, GRID_CARD_DEFAULTS, GRID_CARD_OPTIONS } from "./grid.js";
+export { topicSlug, articleBelongsToTopic } from "./topic-match.js";
 //# sourceMappingURL=index.d.ts.map

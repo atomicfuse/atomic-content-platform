@@ -1,5 +1,6 @@
 "use server";
 
+import { requireRole } from "@/lib/access";
 import { revalidatePath } from "next/cache";
 import { stringify as stringifyYaml } from "yaml";
 import type { TopicV2 } from "@/types/dashboard";
@@ -30,6 +31,7 @@ export interface MigrateSiteToPerTopicResult {
 export async function migrateSiteToPerTopic(
   args: MigrateSiteToPerTopicArgs,
 ): Promise<MigrateSiteToPerTopicResult> {
+  await requireRole("editor");
   if (!args.theme.trim()) {
     return { status: "error", message: "Theme is required", bundlesDeleted: 0, bundlesFailedToDelete: [] };
   }

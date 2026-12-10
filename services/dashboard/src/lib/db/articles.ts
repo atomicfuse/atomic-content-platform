@@ -28,6 +28,8 @@ export interface ArticleMeta {
   publish_date?: string;
   publishDate?: string;
   tags?: string[];
+  /** Menu topics (per-topic sites); written from frontmatter by the pipeline. */
+  topics?: string[];
   source_url?: string;
   videos?: unknown[];
   scripts?: unknown[];
@@ -80,6 +82,8 @@ export async function getArticlesMeta(
       publish_date: e.publishDate,
       featured_image: e.featuredImage,
       score_breakdown: e.scoreBreakdown as Record<string, number> | undefined,
+      ...(e.tags ? { tags: e.tags } : {}),
+      ...(e.topics ? { topics: e.topics } : {}),
     }));
   }
   const db = await getMongoDb();
@@ -111,6 +115,8 @@ export async function getArticleMeta(
       publish_date: entry.publishDate,
       featured_image: entry.featuredImage,
       score_breakdown: entry.scoreBreakdown as Record<string, number> | undefined,
+      ...(entry.tags ? { tags: entry.tags } : {}),
+      ...(entry.topics ? { topics: entry.topics } : {}),
     };
   }
   const db = await getMongoDb();

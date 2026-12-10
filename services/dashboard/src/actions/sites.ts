@@ -7,7 +7,6 @@ import {
   restoreSiteInIndex,
   permanentlyRemoveFromTrash,
   deleteSiteFilesFromRepo,
-  deleteFileFromBranch,
   deleteFilesFromBranch,
   branchExists,
   deleteBranch,
@@ -30,15 +29,18 @@ import {
 } from "@/lib/constants";
 import type { DashboardSiteEntry } from "@/types/dashboard";
 import { revalidatePath } from "next/cache";
-import { deleteArticleMeta, deleteArticlesMeta, deleteArticlesForSite, upsertArticleMeta, upsertArticlesMeta } from "@/lib/db/articles";
+import { deleteArticleMeta, deleteArticlesMeta, deleteArticlesForSite, upsertArticlesMeta } from "@/lib/db/articles";
 import { deleteSiteConfig } from "@/lib/db/site-configs";
 import { updateDashboardIndexEntry, upsertDashboardIndexEntry, addToDeleteHistory } from "@/lib/db/dashboard-index";
+import { requireRole } from "@/lib/access";
+import { deleteArticleFromStagingCore } from "@/lib/site-actions";
 
 /** Update dashboard metadata for a site. */
 export async function updateSiteEntry(
   domain: string,
   updates: Partial<DashboardSiteEntry>
 ): Promise<void> {
+  await requireRole("editor");
   await updateSiteInIndex(domain, updates);
 
   // Dual-write: mirror index updates to MongoDB (soft-fail)
@@ -63,6 +65,7 @@ export async function updateSiteEntry(
 export async function deleteSiteEntry(domain: string): Promise<{
   steps: Array<{ label: string; success: boolean; error?: string }>;
 }> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site) throw new Error(`Site ${domain} not found in dashboard index`);
@@ -206,6 +209,7 @@ export async function deleteSiteEntry(domain: string): Promise<{
 
 /** Restore a domain from trash back to the active dashboard. */
 export async function restoreSiteEntry(domain: string): Promise<void> {
+  await requireRole("editor");
   const index = await restoreSiteInIndex(domain);
 
   // Dual-write: mirror the restored entry to MongoDB (soft-fail). Use the
@@ -244,35 +248,14 @@ async function deleteArticleImages(domain: string, slugs: string[]): Promise<voi
 
 /** Delete a single article from the staging branch.
  *  R2 images and production cleanup happen later in publishStagingToProduction
- *  so the live site never shows broken images. */
+ *  so the live site never shows broken images. The body lives in
+ *  `deleteArticleFromStagingCore` (lib/site-actions.ts) for server callers. */
 export async function deleteArticleFromStaging(
   domain: string,
   slug: string
 ): Promise<void> {
-  const index = await readDashboardIndex();
-  const site = index.sites.find((s) => s.domain === domain);
-  if (!site) throw new Error(`Site ${domain} not found in dashboard index`);
-  if (!site.staging_branch) {
-    throw new Error(`No staging branch found for ${domain}`);
-  }
-
-  // 1. Delete from staging branch in Git
-  const filePath = `sites/${domain}/articles/${slug}.md`;
-  await deleteFileFromBranch(filePath, site.staging_branch);
-  // The commit above already starts sync-kv (its push touches sites/**); no extra trigger commit.
-
-  // 2. Immediately delete the staging KV entry so the preview site reflects the deletion
-  try {
-    const kv = getKvNamespaces(domain);
-    await deleteKVEntry(kv.staging, `article:${domain}:${slug}`, domain);
-  } catch (err) {
-    console.warn(`[sites] Failed to delete staging KV entry for ${domain}:${slug} (non-fatal):`, err);
-  }
-
-  // Mark as "deleted" in MongoDB so the dashboard shows the pending deletion
-  await upsertArticleMeta(domain, slug, site.staging_branch, { status: "deleted" });
-
-  revalidatePath(`/sites/${domain}`);
+  await requireRole("editor");
+  await deleteArticleFromStagingCore(domain, slug);
 }
 
 /** Delete multiple articles from the staging branch.
@@ -282,6 +265,7 @@ export async function deleteArticlesFromStaging(
   domain: string,
   slugs: string[]
 ): Promise<void> {
+  await requireRole("editor");
   const index = await readDashboardIndex();
   const site = index.sites.find((s) => s.domain === domain);
   if (!site) throw new Error(`Site ${domain} not found in dashboard index`);
@@ -323,6 +307,7 @@ export async function deleteArticlesFromStaging(
 export async function permanentlyDeleteSite(domain: string): Promise<{
   steps: Array<{ label: string; success: boolean; error?: string }>;
 }> {
+  await requireRole("editor");
   const steps: Array<{ label: string; success: boolean; error?: string }> = [];
 
   // 1. Delete staging branch if it exists
@@ -460,6 +445,7 @@ export async function permanentlyDeleteSite(domain: string): Promise<{
 }
 
 export async function refreshSiteCache(domain: string, _branch?: string): Promise<void> {
+  await requireRole("editor");
   // With MongoDB reads, no in-memory caches to flush. Just revalidate the
   // Next.js page cache so the next render fetches fresh data from the DB.
   revalidatePath(`/sites/${domain}`);

@@ -6,8 +6,12 @@ Per-site operational data for the content network: **generation stats, health ch
 
 - **Prod:** `https://sites-platform-e297--atomic.cloudgrid.io`
 - **Local (`cloudgrid dev`):** `http://localhost:3001`
-- All endpoints are `GET`, return JSON, and are **not auth-gated** (`/api/*` is excluded from auth).
+- All endpoints are `GET`, return JSON, and require a service token (see Authentication below).
 - `:domain` is the **site folder name** (e.g. `travelswire`), not the custom domain.
+
+## Authentication
+
+Dashboard API calls require `Authorization: Bearer <token>`. Ask an admin for a service token. Set it once in your shell: `export TOKEN=<your token>`. The `localhost:5000` content-pipeline examples below do not use it.
 
 ## Before data appears
 
@@ -40,7 +44,7 @@ Each `<SiteStat>` contains:
 Example:
 
 ```bash
-curl -s "$BASE/api/site-stats/travelswire" | jq
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-stats/travelswire" | jq
 ```
 
 **Quick check:** trigger a dashboard "Generate" → within seconds `lastAdded.source` reads `"dashboard"` and `lastAdded.count` matches what you generated.
@@ -66,7 +70,7 @@ Notes:
 - A WordPress site not yet migrated shows `uptime.overallStatus: "not_live"` (HTTP 429) with `uptime.ok: false`.
 
 ```bash
-curl -s "$BASE/api/site-checks/travelswire" | jq '.checks | {status: .uptime.overallStatus, sync, ssl, tracking}'
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-checks/travelswire" | jq '.checks | {status: .uptime.overallStatus, sync, ssl, tracking}'
 ```
 
 ---
@@ -85,7 +89,7 @@ Each `<SiteCost>` contains:
 About `estimated`: Claude runs through the CloudGrid AI Gateway, which returns no token counts, so those are **estimated** (~4 chars/token, `estimated: true`). OpenAI and the local Anthropic SDK report exact counts (`estimated: false`). Image cost is always `count × per-image price`.
 
 ```bash
-curl -s "$BASE/api/site-costs/travelswire" | jq '.site | {totalCostUsd, byModel}'
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-costs/travelswire" | jq '.site | {totalCostUsd, byModel}'
 ```
 
 ---
@@ -148,7 +152,7 @@ The dashboard proxies to the content-pipeline's `GET /scheduler-summary` endpoin
 - `needReview` — cumulative articles pending review (incremented on generation, decremented on approve/reject). Floored to 0.
 
 ```bash
-curl -s "$BASE/api/scheduler-summary" | jq '.sites[] | {domain, needReview, days: [.days[] | "\(.created)/\(.expected)"]}'
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/scheduler-summary" | jq '.sites[] | {domain, needReview, days: [.days[] | "\(.created)/\(.expected)"]}'
 ```
 
 ### Dashboard page
@@ -199,9 +203,9 @@ curl -X POST http://localhost:5000/review-counts/decrement \
 
 ```bash
 BASE=http://localhost:3001; S=travelswire; jq -n \
-  --argjson stats "$(curl -s "$BASE/api/site-stats/$S")" \
-  --argjson checks "$(curl -s "$BASE/api/site-checks/$S")" \
-  --argjson costs "$(curl -s "$BASE/api/site-costs/$S")" '{
+  --argjson stats "$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-stats/$S")" \
+  --argjson checks "$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-checks/$S")" \
+  --argjson costs "$(curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/site-costs/$S")" '{
     site: $S,
     status:         $checks.checks.uptime.overallStatus,
     failedArticles: $stats.site.failedArticles,

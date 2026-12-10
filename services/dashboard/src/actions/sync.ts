@@ -1,5 +1,6 @@
 "use server";
 
+import { requireRole } from "@/lib/access";
 import { listDomainsWithPagesInfo } from "@/lib/cloudflare";
 import {
   getDashboardIndex as readDashboardIndex,
@@ -19,6 +20,7 @@ interface SyncResult {
 
 /** Fetch domains from Cloudflare (Zones + Pages) and sync to dashboard index. */
 export async function syncDomainsFromCloudflare(): Promise<SyncResult> {
+  await requireRole("editor");
   // Get enriched domain info (zones cross-referenced with Pages projects)
   // Query both accounts for zones and merge
   const [assetsDomains, dev1Domains] = await Promise.all([

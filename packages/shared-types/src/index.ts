@@ -96,3 +96,4 @@ export type {
   GridPoolResponse,
 } from "./grid.js";
 export { GRID_DEFAULTS, GRID_CARD_DEFAULTS, GRID_CARD_OPTIONS } from "./grid.js";
+export { topicSlug, articleBelongsToTopic } from "./topic-match.js";

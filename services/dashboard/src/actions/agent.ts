@@ -1,5 +1,6 @@
 "use server";
 
+import { requireRole } from "@/lib/access";
 import { getDashboardIndex as readDashboardIndex } from "@/lib/db/dashboard-index";
 import { readFileContent, commitSiteFiles } from "@/lib/github";
 import { stringify as stringifyYaml, parse as parseYaml } from "yaml";
@@ -20,6 +21,7 @@ export async function updateSiteBrief(
   domain: string,
   updates: BriefUpdate
 ): Promise<void> {
+  await requireRole("editor");
   const path = `sites/${domain}/site.yaml`;
 
   // Determine the correct branch (staging sites have files only on their staging branch)

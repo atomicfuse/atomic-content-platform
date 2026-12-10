@@ -22,7 +22,16 @@ export async function getMongoDb(): Promise<Db> {
       );
     }
 
-    const client = new MongoClient(url, { serverSelectionTimeoutMS: 5_000 });
+    // Small pool: the middleware bundle and the app bundle each load this
+    // module and so each hold their own MongoClient (two pools per process).
+    // The driver default (100 each) overloaded `grid dev`'s local Mongo
+    // tunnel; 10 is plenty for this dashboard. minPoolSize 0 keeps no idle
+    // sockets open.
+    const client = new MongoClient(url, {
+      serverSelectionTimeoutMS: 5_000,
+      maxPoolSize: 10,
+      minPoolSize: 0,
+    });
     clientPromise = client.connect().catch((err) => {
       clientPromise = null; // allow retry on next call
       dbPromise = null;

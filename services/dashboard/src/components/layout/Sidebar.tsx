@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
+import { signOut, useSession } from "next-auth/react";
 import { useEffect, useState } from "react";
 
 interface NavItem {
@@ -138,6 +139,9 @@ const BOTTOM_NAV_ITEMS: NavItem[] = [
 export function Sidebar(): React.ReactElement {
   const pathname = usePathname();
   const { resolvedTheme, setTheme } = useTheme();
+  const { data: session, status } = useSession();
+  const signedInEmail = session?.user?.email ?? null;
+  const onAuthPage = pathname === "/auth" || pathname.startsWith("/auth/");
 
   // next-themes hydration guard: the server doesn't know which theme the
   // client will resolve to (it's read from localStorage on the client). Until
@@ -222,6 +226,32 @@ export function Sidebar(): React.ReactElement {
           {isDark ? "Light Mode" : "Dark Mode"}
         </button>
       </div>
+
+      {/* Account */}
+      {status === "authenticated" && signedInEmail ? (
+        <div className="px-6 pb-4 text-xs text-[var(--text-secondary)] break-all">
+          Signed in as <span className="text-[var(--text-primary)]">{signedInEmail}</span>
+          {" · "}
+          <button
+            type="button"
+            onClick={(): void => {
+              void signOut({ callbackUrl: "/auth/signin" });
+            }}
+            className="text-cyan hover:underline"
+          >
+            Sign out
+          </button>
+        </div>
+      ) : status === "unauthenticated" && !onAuthPage ? (
+        <div className="px-6 pb-4 text-xs">
+          <Link
+            href={`/auth/signin?callbackUrl=${encodeURIComponent(pathname)}`}
+            className="text-cyan hover:underline"
+          >
+            Sign in
+          </Link>
+        </div>
+      ) : null}
     </aside>
   );
 }

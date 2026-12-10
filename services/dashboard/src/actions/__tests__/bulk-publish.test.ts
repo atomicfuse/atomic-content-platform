@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // The real publish path (GitHub, KV, R2, Mongo) is never loaded.
 const publishMock = vi.fn();
-vi.mock("@/actions/wizard", () => ({
-  publishStagingToProduction: (...args: unknown[]) => publishMock(...args),
+vi.mock("@/lib/publish-staging", () => ({
+  publishStagingToProductionCore: (...args: unknown[]) => publishMock(...args),
 }));
 
 import { bulkPublishSite } from "../bulk-publish";
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 describe("bulkPublishSite", () => {
-  it("calls publishStagingToProduction for the domain and returns ok", async () => {
+  it("calls publishStagingToProductionCore for the domain and returns ok", async () => {
     publishMock.mockResolvedValue(undefined);
     await expect(bulkPublishSite("coolnews.com")).resolves.toEqual({ ok: true });
     expect(publishMock).toHaveBeenCalledWith("coolnews.com");
