@@ -418,45 +418,53 @@ export async function writeIndexWithRetry(
   throw new Error(`Failed to write the dashboard index after ${INDEX_WRITE_MAX_RETRIES} retries`);
 }
 
+/*
+ * The trash / restore / permanent-delete / rename writers below go through
+ * `writeIndexWithRetry`, so a change committed by someone else between their
+ * read and their write is never overwritten. Each one throws when the site
+ * isn't where it should be on the FIRST read; on a re-read (after a conflict or
+ * a 5xx whose write may have landed) the same finding means the change is
+ * already in place, so it ends quietly instead.
+ */
+
 /** Move a site from the active list to the deleted (trash) list. */
 export async function removeSiteFromIndex(
   domain: string
 ): Promise<DashboardIndex> {
-  const index = await readDashboardIndex();
-  const siteIndex = index.sites.findIndex((s) => s.domain === domain);
-  if (siteIndex === -1) {
-    throw new Error(`Site ${domain} not found in dashboard index`);
-  }
-  const [removed] = index.sites.splice(siteIndex, 1);
-  const deletedEntry: DeletedSiteEntry = {
-    ...removed!,
-    deleted_at: new Date().toISOString(),
-  };
-  index.deleted = index.deleted ?? [];
-  index.deleted.push(deletedEntry);
-  await writeDashboardIndex(index, `dashboard: move ${domain} to trash`);
-  return index;
+  let firstAttempt = true;
+  const deletedAt = new Date().toISOString();
+  return writeIndexWithRetry((index) => {
+    const isFirst = firstAttempt;
+    firstAttempt = false;
+    const siteIndex = index.sites.findIndex((s) => s.domain === domain);
+    if (siteIndex === -1) {
+      if (isFirst) throw new Error(`Site ${domain} not found in dashboard index`);
+      return null;
+    }
+    const [removed] = index.sites.splice(siteIndex, 1);
+    const deletedEntry: DeletedSiteEntry = { ...removed!, deleted_at: deletedAt };
+    index.deleted = index.deleted ?? [];
+    index.deleted.push(deletedEntry);
+    return index;
+  }, `dashboard: move ${domain} to trash`);
 }
 
 /** Restore a site from trash back to the active list. Re-detects status based on Git state. */
 export async function restoreSiteInIndex(
   domain: string
 ): Promise<DashboardIndex> {
-  const index = await readDashboardIndex();
-  index.deleted = index.deleted ?? [];
-  const trashIndex = index.deleted.findIndex((s) => s.domain === domain);
-  if (trashIndex === -1) {
+  const { index: snapshot } = await readDashboardIndexWithSha();
+  const inTrash = (snapshot.deleted ?? []).find((s) => s.domain === domain);
+  if (!inTrash) {
     throw new Error(`Site ${domain} not found in trash`);
   }
-  const [restored] = index.deleted.splice(trashIndex, 1);
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { deleted_at, ...siteEntry } = restored!;
 
   // Re-detect status: check if site.yaml exists on staging branch first
   // (soft delete preserves staging but removes main), then fall back to main.
-  const stagingBranch = siteEntry.staging_branch ?? `staging/${domain}`;
+  // Done once, before the write: the lookups are async and the mutate isn't.
+  const stagingBranch = inTrash.staging_branch ?? `staging/${domain}`;
   const stagingConfig = await readSiteConfig(domain, stagingBranch);
-  let newStatus = siteEntry.status;
+  let newStatus: DashboardSiteEntry["status"] | null = null; // null = keep the entry's own status
   if (stagingConfig) {
     // Staging branch has config — site is restorable
     newStatus = "Staging";
@@ -468,40 +476,77 @@ export async function restoreSiteInIndex(
     }
   }
 
-  index.sites.push({
-    ...siteEntry,
-    status: newStatus,
-    last_updated: new Date().toISOString(),
-  });
-  await writeDashboardIndex(index, `dashboard: restore ${domain} from trash`);
-  return index;
+  const restoredAt = new Date().toISOString();
+  return writeIndexWithRetry((index) => {
+    index.deleted = index.deleted ?? [];
+    const trashIndex = index.deleted.findIndex((s) => s.domain === domain);
+    if (trashIndex === -1) {
+      // Gone from the trash since our first read: restored already (by our own
+      // earlier write or by someone else), or deleted for good — nothing to do.
+      return null;
+    }
+    const [restored] = index.deleted.splice(trashIndex, 1);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { deleted_at, ...siteEntry } = restored!;
+    index.sites.push({
+      ...siteEntry,
+      status: newStatus ?? siteEntry.status,
+      last_updated: restoredAt,
+    });
+    return index;
+  }, `dashboard: restore ${domain} from trash`);
 }
 
 /** Permanently remove a site from trash (does NOT delete Git files). */
 export async function permanentlyRemoveFromTrash(
   domain: string
 ): Promise<DashboardIndex> {
-  const index = await readDashboardIndex();
-  index.deleted = index.deleted ?? [];
-  const trashIndex = index.deleted.findIndex((s) => s.domain === domain);
-  if (trashIndex === -1) {
-    throw new Error(`Site ${domain} not found in trash`);
-  }
-  const [removed] = index.deleted.splice(trashIndex, 1);
+  let firstAttempt = true;
+  const deletedAt = new Date().toISOString();
+  return writeIndexWithRetry((index) => {
+    const isFirst = firstAttempt;
+    firstAttempt = false;
+    index.deleted = index.deleted ?? [];
+    const trashIndex = index.deleted.findIndex((s) => s.domain === domain);
+    if (trashIndex === -1) {
+      if (isFirst) throw new Error(`Site ${domain} not found in trash`);
+      return null;
+    }
+    const [removed] = index.deleted.splice(trashIndex, 1);
 
-  // Record in history for audit trail
-  index.history = index.history ?? [];
-  const historyEntry: HistoryEntry = {
-    domain: removed!.domain,
-    custom_domain: removed!.custom_domain,
-    company: removed!.company,
-    vertical: removed!.vertical,
-    permanently_deleted_at: new Date().toISOString(),
-  };
-  index.history.push(historyEntry);
+    // Record in history for audit trail
+    index.history = index.history ?? [];
+    const historyEntry: HistoryEntry = {
+      domain: removed!.domain,
+      custom_domain: removed!.custom_domain,
+      company: removed!.company,
+      vertical: removed!.vertical,
+      permanently_deleted_at: deletedAt,
+    };
+    index.history.push(historyEntry);
+    return index;
+  }, `dashboard: permanently delete ${domain}`);
+}
 
-  await writeDashboardIndex(index, `dashboard: permanently delete ${domain}`);
-  return index;
+/** Rename a site's entry (domain + staging branch) in the dashboard index.
+ *  Does nothing when `oldDomain` isn't in the list. */
+export async function renameSiteInIndex(
+  oldDomain: string,
+  newDomain: string,
+  newStagingBranch: string,
+): Promise<DashboardIndex> {
+  const renamedAt = new Date().toISOString();
+  return writeIndexWithRetry((index) => {
+    const idx = index.sites.findIndex((s) => s.domain === oldDomain);
+    if (idx === -1) return null;
+    index.sites[idx] = {
+      ...index.sites[idx]!,
+      domain: newDomain,
+      staging_branch: newStagingBranch,
+      last_updated: renamedAt,
+    };
+    return index;
+  }, `dashboard: rename ${oldDomain} → ${newDomain}`);
 }
 
 /** Delete site files (site.yaml, articles, assets) AND shared-page override

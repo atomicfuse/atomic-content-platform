@@ -4,7 +4,7 @@ import {
   createBranch,
   deleteBranch,
   readDashboardIndex,
-  writeDashboardIndex,
+  renameSiteInIndex,
   readSiteConfig,
   commitSiteFiles,
   invalidateTreeCache,
@@ -142,21 +142,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     }
 
-    // --- 4. Git: Update dashboard-index.yaml ---
-    const freshIndex = await readDashboardIndex({ fresh: true });
-    const freshIdx = freshIndex.sites.findIndex((s) => s.domain === oldDomain);
-    if (freshIdx !== -1) {
-      freshIndex.sites[freshIdx] = {
-        ...freshIndex.sites[freshIdx]!,
-        domain: newDomain,
-        staging_branch: newStagingBranch,
-        last_updated: new Date().toISOString(),
-      };
-      await writeDashboardIndex(
-        freshIndex,
-        `dashboard: rename ${oldDomain} → ${newDomain}`,
-      );
-    }
+    // --- 4. Git: Update dashboard-index.yaml (compare-and-swap, never overwrites) ---
+    await renameSiteInIndex(oldDomain, newDomain, newStagingBranch);
 
     // --- 5. MongoDB: Rename across collections (soft-fail) ---
     try {
