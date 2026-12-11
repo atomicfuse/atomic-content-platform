@@ -90,6 +90,22 @@ function branchFor(entry: DashboardSiteEntry, branch: "live" | "staging"): strin
   return branch === "live" ? "main" : (entry.staging_branch ?? `staging/${entry.domain}`);
 }
 
+/**
+ * Article records for a site. Production keeps article records only for the
+ * staging branch (what the dashboard shows; Apply to Live copies it to main),
+ * so "live" falls back to the staging records when main has none. Callers
+ * apply `isVisibleOn(status, "live")`, which keeps only published articles —
+ * the same set the live site serves.
+ */
+export async function loadArticles(
+  entry: DashboardSiteEntry,
+  branch: "live" | "staging",
+): Promise<ArticleMeta[]> {
+  const primary = await getArticlesMeta(entry.domain, branchFor(entry, branch));
+  if (branch !== "live" || primary.length > 0) return primary;
+  return getArticlesMeta(entry.domain, branchFor(entry, "staging"));
+}
+
 const STOP_WORDS = new Set([
   "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "with", "at", "by", "from", "as",
   "is", "are", "was", "were", "be", "it", "its", "this", "that", "these", "those",
@@ -247,7 +263,7 @@ export async function computeTopicCoverage(
 ): Promise<TopicCoverage> {
   const [config, articles] = await Promise.all([
     getSiteConfig(entry.domain, entry.staging_branch ?? undefined),
-    getArticlesMeta(entry.domain, branchFor(entry, branch)),
+    loadArticles(entry, branch),
   ]);
   const names = topicsOf(config);
   const visible = articles.filter((a) => isVisibleOn(a.status, branch));
@@ -290,7 +306,8 @@ const listArticles = defineTool({
   },
   run: async ({ site, branch, limit }) => {
     const entry = await findSite(site);
-    const metas = await getArticlesMeta(entry.domain, branchFor(entry, branch));
+    const raw = await loadArticles(entry, branch);
+    const metas = branch === "live" ? raw.filter((a) => isVisibleOn(a.status, "live")) : raw;
     const all = metas.map((a) => ({
         slug: a.slug,
         title: a.title ?? a.slug,

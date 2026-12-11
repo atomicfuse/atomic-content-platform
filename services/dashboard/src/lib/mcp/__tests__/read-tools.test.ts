@@ -34,7 +34,12 @@ vi.mock("@/lib/db/site-configs", () => ({
 }));
 
 let articles: unknown[] = [];
-vi.mock("@/lib/db/articles", () => ({ getArticlesMeta: async (): Promise<unknown> => articles }));
+/** When set, what the `main` branch returns (production keeps records only for staging). */
+let mainArticles: unknown[] | null = null;
+vi.mock("@/lib/db/articles", () => ({
+  getArticlesMeta: async (_domain: string, branch: string): Promise<unknown> =>
+    branch === "main" && mainArticles !== null ? mainArticles : articles,
+}));
 vi.mock("@/lib/pending-scan", () => ({ comparePendingForSite: vi.fn() }));
 vi.mock("@/lib/pipeline-reads", () => ({
   PipelineReadError: class PipelineReadError extends Error {
@@ -183,6 +188,34 @@ describe("topic_coverage", () => {
     expect(data.hidden).toBe(3);
     expect(data.topics.find((t) => t.topic === "Cats")?.count).toBe(1);
     expect(data.untagged).toBe(0);
+  });
+  it("live falls back to the staging records when main has none (production)", async () => {
+    mainArticles = [];
+    articles = mixed;
+    try {
+      const c = await connect(viewer);
+      const { data } = await call<Coverage>(c, "topic_coverage", { site: "wagnotes" });
+      expect(data.total).toBe(1);
+      expect(data.hidden).toBe(3);
+      expect(data.topics.find((t) => t.topic === "Cats")?.count).toBe(1);
+      const list = await call<{ articles: { slug: string }[] }>(c, "list_articles", { site: "wagnotes" });
+      expect(list.data.articles.map((a) => a.slug)).toEqual(["p"]);
+    } finally {
+      mainArticles = null;
+    }
+  });
+  it("live uses main's records when they exist", async () => {
+    mainArticles = [{ slug: "m", status: "published", topics: ["Dogs"], tags: [] }];
+    articles = mixed;
+    try {
+      const c = await connect(viewer);
+      const { data } = await call<Coverage>(c, "topic_coverage", { site: "wagnotes" });
+      expect(data.total).toBe(1);
+      expect(data.topics.find((t) => t.topic === "Dogs")?.count).toBe(1);
+      expect(data.topics.find((t) => t.topic === "Cats")?.count).toBe(0);
+    } finally {
+      mainArticles = null;
+    }
   });
   it("staging counts published and review, not draft", async () => {
     articles = mixed;
