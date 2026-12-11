@@ -14,6 +14,19 @@ export function normalizeSiteInput(input: string): string {
     .replace(/\.$/, "");
 }
 
+const HOSTNAME = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * A domain as a person types it ("https://www.WagNotes.com/about", "wagnotes.com:443")
+ * as a bare hostname: trimmed, lower-cased, without scheme, `www.`, path or port.
+ * The one domain check of create_site, launch_site and attach_domain; else a UserError.
+ */
+export function normalizeDomainInput(input: string): string {
+  const domain = normalizeSiteInput(input);
+  if (!HOSTNAME.test(domain)) throw new UserError(`"${input.trim()}" isn't a domain name; give one like wagnotes.com.`);
+  return domain;
+}
+
 /** Find a site by slug or custom domain. Live sites only (soft-deleted ones are not in `sites`). */
 export async function findSite(input: string): Promise<DashboardSiteEntry> {
   const key = normalizeSiteInput(input);

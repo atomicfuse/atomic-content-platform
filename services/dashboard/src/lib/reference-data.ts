@@ -3,6 +3,20 @@ export interface ReferenceItem {
   name: string;
 }
 
+/**
+ * Relative `/api/...` paths work in the browser only. Server callers (MCP tools)
+ * go straight to the aggregator; CONTENT_API_BASE_URL first because CloudGrid
+ * injects a stale CONTENT_AGGREGATOR_URL (CLAUDE.md #20).
+ */
+function apiUrl(path: string): string {
+  if (typeof window !== "undefined") return path;
+  const base =
+    process.env.CONTENT_API_BASE_URL ??
+    process.env.CONTENT_AGGREGATOR_URL ??
+    "https://content-aggregator-v2-34cd--atomic.cloudgrid.io";
+  return `${base.replace(/\/$/, "")}${path}`;
+}
+
 const CACHE_KEY_AUDIENCES = "atl:audiences:v3";
 const CACHE_KEY_VERTICALS = "atl:verticals:v3";
 /** localStorage TTL — 1 hour. Prevents stale IDs from persisting across aggregator migrations. */
@@ -91,7 +105,7 @@ export interface TagItem {
 export async function getVerticals(): Promise<VerticalItem[]> {
   const cached = getCached(CACHE_KEY_VERTICALS);
   if (cached) return cached as VerticalItem[];
-  const res = await fetch("/api/verticals");
+  const res = await fetch(apiUrl(typeof window === "undefined" ? "/api/categories?parent_id=null&page_size=100" : "/api/verticals"));
   if (!res.ok) return [];
   const data: unknown = await res.json();
   const items = (data as { items?: unknown[] })?.items;
@@ -130,7 +144,7 @@ async function fetchAllPages(basePath: string, maxPages = 50): Promise<unknown[]
   const all: unknown[] = [];
   let totalPages = 1;
   for (let page = 1; page <= totalPages && page <= maxPages; page++) {
-    const res = await fetch(`${basePath}${sep}page=${page}&page_size=100`);
+    const res = await fetch(apiUrl(`${basePath}${sep}page=${page}&page_size=100`));
     if (!res.ok) {
       if (page === 1) return [];
       break;
@@ -165,7 +179,7 @@ export async function getTopTags(limit = 300): Promise<TagItem[]> {
   const seen = new Set<string>();
   for (let page = 1; page <= maxPages; page++) {
     const res = await fetch(
-      `/api/tags?sort=usage_count&order=desc&include_usage=true&page_size=${PAGE_SIZE}&page=${page}`,
+      apiUrl(`/api/tags?sort=usage_count&order=desc&include_usage=true&page_size=${PAGE_SIZE}&page=${page}`),
     );
     if (!res.ok) break;
     const data = (await res.json()) as { items?: unknown[] };

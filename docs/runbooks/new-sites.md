@@ -27,7 +27,7 @@ Any Claude session working in this repo should follow this runbook when asked to
 
 ## 2. Vetting each domain
 
-The `domain-vetting` skill does all of this; install it from the `.skill` file posted in #adops-ngc. You need to be logged in to **Majestic** and **ExpiredDomains** in Chrome. Without the skill, do these checks in order:
+The `domain-vetting` skill does all of this; it lives in this repo at `tools/skills/domain-vetting/`. You need to be logged in to **Majestic** and **ExpiredDomains** in Chrome. Without the skill, do these checks in order:
 
 1. **Free to register?** `https://rdap.verisign.com/com/v1/domain/<d>`: 404 means free.
 2. **Google Safe Browsing (mandatory):** `https://transparencyreport.google.com/transparencyreport/api/v3/safebrowsing/status?site=<d>` → `"sb.ssr",N`.
@@ -45,6 +45,8 @@ The `domain-vetting` skill does all of this; install it from the `.skill` file p
 6. **Majestic (Historic):**
    - **Summary:** TF/CF, referring domains, topics, and **the page title Majestic last saw**. Always read it: it caught a fish-game gambling takeover that Wayback missed.
    - **Anchor text and referring domains:** look for casino, carding, knockoff or pharma anchors, link farms, and TF coming from one single site.
+
+**With the MCP:** the `vet_domains` tool runs these checks as a background job (up to 20 domains, about 3 minutes a domain). Concurrent vetting jobs and backlinks runs share one pace towards the Wayback Machine, so a second job waits behind the first. If a job is interrupted, continue it with `resume_job`. Read Majestic in the browser first and pass `tf`, `last_title` and `anchors_flagged` per domain. Without that data (or without a domain's `tf` or `last_title`) a domain is never a plain BUY. A "BUY, with a note" whose note says a check couldn't be read (Safe Browsing, registration, blacklists, archive titles, Majestic) is checked by hand in the browser before the domain is listed or posted. Don't paste the tool's `slack_text` as it is: build the post by the rules below, and leave AVOIDs out unless asked. Logins to ExpiredDomains and Majestic stay in the person's own Chrome.
 
 **Verdict labels for Slack:**
 - **BUY**
@@ -64,7 +66,15 @@ Agree each site's **main category and 4–5 simple menu topics** with Asaf befor
 - **Publishing:** 1 article per day on **1–2 random weekdays** per site, not every day.
 - **GA4 ID** set, group set to **`ready`**, the real domain **attached**, then **Apply to Live**.
 
-**Flow per site.** Create one site at a time, and check `dashboard-index.yaml` on main between creates:
+**With the MCP:** `suggest_topics` proposes the topics. `launch_site` runs the whole flow as one job of about 1 to 1.5 hours, in this order: create → fill topics → wait for the articles → coverage gate → settings (GA4, header defaults, `ready` added to the site's groups) → `confirm_go_live` → go live (publish) → attach the domain → verify.
+- **Before calling it:** make the GA4 property in the browser (step 3 below), because `ga4` is a required input. The `custom_domain` must already be a Cloudflare zone (check with `list_available_zones`). Required inputs: slug, site name, vertical, 4–5 topics, `ga4`, `custom_domain`. Optional: tagline, theme, audience, tone, `preferred_days` (1–2), `articles_per_day` (1–2), company, groups, header sizes.
+- **Its two stops work the same way:** the coverage gate (a topic under 3 articles: add dedicated articles first) and `confirm_go_live` (show the person the summary and get a yes). At each, `get_job` shows a `confirm_token` to the job's owner; call `resume_job` with `{ job_id, confirm_token }`. The token is single use, lasts 10 minutes and only the owner can use it.
+- **Failed or interrupted:** resume with `resume_job` and no token, once the cause is fixed.
+- **Abandoning:** an open launch (running or waiting at a stop) holds its slug and domain until it finishes or is cancelled. `cancel_job` (the owner or an admin) ends a job that is waiting at a stop or interrupted; it can't be resumed afterwards, and the domain is free again (a site it already created stays, so relaunch with a new slug).
+
+The tools `create_site`, `fill_topics`, `generate_dedicated_article`, `update_site`, `publish_live`, `attach_domain` and `verify_live` do the same steps one at a time. The `new-site` skill (`tools/skills/new-site/`) walks through it.
+
+**Flow per site.** Create one site at a time. Index writes are now compare-and-swap and MCP creates queue behind one lock, so creates no longer drop each other, but one at a time keeps each create's progress easy to follow. After a batch, check `dashboard-index.yaml` on main:
 
 1. **Wizard.** Slug = the domain without `.com`; 4–5 topics; schedule as above.
    - The wizard is finished only when the panel says **"Syncing site to Worker KV"**. "Staging site is ready!" appears earlier.
@@ -106,12 +116,21 @@ Agree each site's **main category and 4–5 simple menu topics** with Asaf befor
    - Tag Manager's "Google tags" tab is gone. Use the GA stream details page for Measurement IDs.
    - Never sign in, change account settings or accept terms on the person's behalf.
 
-   Later, optional: the MCP tool `create_ga4_property` can do this server-side once the dashboard's service account is an Editor on the GA account.
+   The GA4 property is always created in the browser (steps above). There is no MCP tool for it yet.
    **Settings:** `POST /api/sites/save {domain, configUpdates: {tracking: {ga4: "G-…"}}}` and `{configUpdates: {groups: ["ready"]}}`. A 500 "not a fast forward" happens while image commits land, so just retry.
 4. **Header sizes** (the look Asaf set on bbsdoorgames): `theme_logo_height: 62`, `theme_logo_height_footer: 76`, `theme_menu_item_font_size: 15`. Use logo 56 for long names such as comebackradio and sunsetfare.
    - **Always check** at 1024, 1280 and 1440 px that the menu items stay on one line, aren't trimmed and aren't crowded.
    - Below 768 px the nav is hidden; that's expected.
 5. **Go live:** Site Settings → **Attach Domain**, then **Apply to Live Site** + Confirm (this merges staging to main). Attach can throw once; reload and retry.
+   The dashboard buttons above and the MCP tools below are separate paths; use one or the other. The MCP order differs from the button order.
+
+   **With the MCP, in this order:**
+   1. `publish_live` first. This is the gated first go-live: it needs the `ready` group, at least 3 articles per topic and a GA4 id, and makes the site Ready.
+   2. Then `attach_domain`. It makes the site Live and copies staging to production. It refuses a site still in Staging ("Run publish_live on it first").
+   3. Then `verify_live`.
+   - `publish_live` and `attach_domain` are each two-step: a dry run returns a `confirm_token`, then call again with it. Both run as jobs: poll `get_job`. Confirm with the person before each.
+   - `launch_site` does the same order after `confirm_go_live`: go-live, attach, verify.
+   - Later staging edits on a Live site use `publish_live` again; for Ready or Live sites its checks are information only.
 6. **Verify on the real domain:**
    - the homepage, one article and one category page return 200;
    - GA4 loads through the `/_server-islands/PixelLoader` island, not the main HTML;
@@ -119,12 +138,14 @@ Agree each site's **main category and 4–5 simple menu topics** with Asaf befor
 7. **Repeats:** remove or replace near-duplicate articles only through the UI. Content tab → delete → "Delete from Staging", then **Apply to Live Site**, which cleans prod KV, Mongo and R2.
 
 **Traps seen:**
-- Two creates back to back raced `dashboard-index.yaml`, and a later create dropped earlier sites from git while Mongo still showed them. Create one site at a time and diff the index after a batch.
+- Two creates back to back once raced `dashboard-index.yaml` (December 2026), and a later create dropped earlier sites from git while Mongo still showed them. Index writes are compare-and-swap since then; still diff the index after a batch.
 - Off-topic articles can come from broad aggregator filters (dog articles on a cat site). Fix them only if asked.
 
 **Slack after go-live:** post to #adops-ngc listing **each live site with its topics and article counts**. **Don't mention publishing days**, and **never post the redirect CSV.**
 
 ## 4. Backlink redirects (301) for Cloudflare
+
+**With the MCP:** `build_backlink_redirects` does steps 2–5 as a job and returns the review list and the Cloudflare CSV. Read Majestic Top Pages (Historic) in the browser first and pass the old URLs with their referring-domain counts. Limits: 500 URLs per site, 10 sites per call, 2,000 URLs per call. Without URLs it uses the Wayback list (weaker), paced together with vetting jobs. If the job is interrupted, continue it with `resume_job`. Save the CSV for the person; they upload it. The `new-site` skill covers this.
 
 The old domains have backlinks to pages that no longer exist. Redirect each one to the closest page on the new site, so the link value isn't lost. **The CSV is for Asaf to upload to Cloudflare himself. It never goes to Slack.**
 
@@ -145,7 +166,7 @@ The old domains have backlinks to pages that no longer exist. Redirect each one 
 **Cloudflare Bulk Redirects CSV format (exact):**
 - No header row. 7 columns: `source,target,301,FALSE,TRUE,FALSE,FALSE`. In order: source, target, status, preserve query string, include subdomains (TRUE also covers `www.`), subpath matching, preserve path suffix.
 - The source has no scheme (`example.com/old-page`); the target is a full URL (`https://example.com/new-page`).
-- Paths appear **with and without** a trailing slash. File names (`.html`, `.htm`, `.pdf`) appear once, plus the slash form only if Majestic recorded it.
+- Paths appear **with and without** a trailing slash. File names (`.html`, `.htm`, `.pdf`, `.php`, `.asp`, `.aspx`) appear once, plus the slash form only if Majestic recorded it.
 - `&` in a target is written as `%26`.
 
 Example lines:
@@ -159,9 +180,9 @@ Upload: Cloudflare → Bulk Redirects → the list → Upload CSV, then make sur
 
 ## 5. After launch
 
-- **Similarweb:** the dashboard's Similarweb column is updated through "Update Similarweb data" (`POST /api/sites/similarweb/import {csv}`). Public similarweb.com pages block automated checks after a few loads, so use a Pro export. Don't scrape.
+- **Similarweb:** (with the MCP, `import_similarweb` takes the CSV text.) The dashboard's Similarweb column is updated through "Update Similarweb data" (`POST /api/sites/similarweb/import {csv}`). Public similarweb.com pages block automated checks after a few loads, so use a Pro export. Don't scrape.
 - **Seeing a site in KV:** see CLAUDE.md "KV seeding". Live sites need a re-seed after schema changes (CLAUDE.md "KV Schema Evolution").
 
 ---
 
-Related: the `domain-vetting` skill (vetting steps 1–6 as a tool). The planned Site Platform MCP will turn sections 3–4 into tools; until it ships, follow this runbook.
+Related: the `domain-vetting` and `new-site` skills (`tools/skills/`), and the Site Platform MCP guide in the dashboard (guide page 31). Sections 3–4 can be done with the MCP tools, or by hand as written here.

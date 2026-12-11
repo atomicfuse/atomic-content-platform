@@ -9,10 +9,15 @@ export const MCP_COLLECTIONS = {
   confirmations: "mcp_confirmations",
   consents: "mcp_oauth_consents",
   audit: "mcp_audit",
+  jobs: "mcp_jobs",
+  locks: "mcp_locks",
 } as const;
 
 /** How long MCP audit rows are kept. */
 export const AUDIT_TTL_S = 180 * 24 * 3600;
+
+/** How long finished MCP jobs are kept. */
+export const JOB_TTL_S = 30 * 24 * 3600;
 
 /** Create the MCP indexes (idempotent). TTL indexes expire on `expires_at`. */
 export async function ensureMcpIndexes(db: Db): Promise<void> {
@@ -39,6 +44,15 @@ export async function ensureMcpIndexes(db: Db): Promise<void> {
   await audit.createIndex({ email: 1, at: -1 });
   // TTL: audit rows go after 180 days. Also serves the newest-first sort.
   await audit.createIndex({ at: 1 }, { expireAfterSeconds: AUDIT_TTL_S });
+
+  const jobs = db.collection(MCP_COLLECTIONS.jobs);
+  await jobs.createIndex({ owner: 1, created_at: -1 });
+  await jobs.createIndex({ status: 1 });
+  // TTL: finished jobs go after 30 days. Unfinished jobs have no `finished_at` and stay.
+  await jobs.createIndex({ finished_at: 1 }, { expireAfterSeconds: JOB_TTL_S });
+
+  // Locks are keyed by `_id` (the lock name); expired rows are also taken over before the TTL sweep.
+  await db.collection(MCP_COLLECTIONS.locks).createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
 }
 
 let indexesReady: Promise<void> | null = null;

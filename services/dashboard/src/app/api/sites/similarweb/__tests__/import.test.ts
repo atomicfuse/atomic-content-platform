@@ -35,7 +35,9 @@ describe("POST /api/sites/similarweb/import", () => {
   it("says every row was rejected (not 'no match') when that is why nothing imported", async () => {
     const res = await POST(req({ csv: "domain,similarweb,global_rank\nscoopella.com,yes,\njourneypeaks.com,yes,abc" }) as never);
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toBe("Every row was rejected (2) — check the preview for the reasons; nothing was imported");
+    expect((await res.json()).error).toBe(
+      "Every row was rejected (2); nothing was imported. scoopella.com: 'yes' needs a global rank; journeypeaks.com: 'yes' needs a global rank",
+    );
   });
 });
 

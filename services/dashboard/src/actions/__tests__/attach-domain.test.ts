@@ -23,6 +23,19 @@ vi.mock("@/lib/github", () => ({
   commitSiteFiles: vi.fn().mockResolvedValue(undefined),
   writeDashboardIndex: (...args: unknown[]) =>
     mockWriteDashboardIndex(...args),
+  // Attach/detach write through the compare-and-swap helper (its retry is
+  // covered in lib/__tests__/site-domain.test.ts): one read, mutate, write.
+  writeIndexWithRetry: async (
+    mutate: (fresh: { sites: DashboardSiteEntry[] }) => unknown,
+    message: string,
+  ) => {
+    const fresh = (await mockReadDashboardIndex({ fresh: true })) as { sites: DashboardSiteEntry[] };
+    const result = mutate(fresh);
+    if (result === null) return fresh; // like the real helper: null = nothing to write
+    const next = result ?? fresh;
+    await mockWriteDashboardIndex(next, message);
+    return next;
+  },
   updateSiteInIndex: vi.fn().mockResolvedValue(undefined),
   addSitesToIndex: vi.fn().mockResolvedValue(undefined),
   createBranch: vi.fn().mockResolvedValue(undefined),

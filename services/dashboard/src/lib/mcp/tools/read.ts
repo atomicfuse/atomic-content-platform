@@ -19,6 +19,7 @@ import { isPublishEligible } from "@/lib/pending-changes";
 import type { DashboardSiteEntry } from "@/types/dashboard";
 import { defineTool, UserError, type ToolRegistrar } from "../define-tool";
 import { listAudit } from "../audit";
+import { getMcpJob } from "../jobs";
 import { findSite, resolveSiteId } from "../site-id";
 
 const SITE_HELP = "Site slug or domain, e.g. wagnotes or wagnotes.com";
@@ -36,7 +37,7 @@ function asStrings(v: unknown): string[] {
 }
 
 /** Group ids of a site config: `groups`, plus the legacy single `group`. */
-function groupsOf(config: Record<string, unknown> | null): string[] {
+export function groupsOf(config: Record<string, unknown> | null): string[] {
   if (!config) return [];
   const groups = asStrings(config.groups);
   const legacy = typeof config.group === "string" && config.group ? [config.group] : [];
@@ -421,11 +422,13 @@ const siteStats = defineTool({
 
 const getJob = defineTool({
   name: "get_job",
-  description: "Check one article generation job by its id: state, progress and result or failure reason.",
+  description:
+    "Check one job by its id: an article generation job (state, progress, result or failure reason), or an MCP job (mcpjob_…: status, steps, result, or the summary and confirm_token it is waiting on).",
   minRole: "viewer",
   perMinute: 60,
   input: { job_id: z.string().min(1).max(200) },
-  run: async ({ job_id }) => {
+  run: async ({ job_id }, ctx) => {
+    if (job_id.startsWith("mcpjob_")) return getMcpJob(job_id, ctx);
     const { httpStatus, body } = await loadJob(job_id);
     if (httpStatus === 404) throw new UserError(`No job called ${job_id}`);
     if (httpStatus >= 500) throw new UserError("The content pipeline isn't reachable right now");

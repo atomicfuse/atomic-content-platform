@@ -211,7 +211,7 @@ export async function readDashboardIndex(
       if (Array.isArray(data) || !("content" in data)) {
         return { sites: [], deleted: [] };
       }
-      content = Buffer.from(data.content, "base64").toString("utf-8");
+      content = decodeIndexFile(data);
     } else {
       // Standard path: tree + blob
       const tree = await getTreeCached();
@@ -226,29 +226,7 @@ export async function readDashboardIndex(
       });
       content = Buffer.from(blobData.content, "base64").toString("utf-8");
     }
-    const parsed = parseYaml(content) as DashboardIndex | null;
-    if (!parsed) return { sites: [], deleted: [] };
-    // Backfill new fields for entries written before pages_project/zone_id existed
-    parsed.sites = parsed.sites.map((s) => {
-      const partial = s as Partial<DashboardSiteEntry>;
-      let pagesSubdomain = partial.pages_subdomain ?? null;
-      if (!pagesSubdomain && partial.preview_url) {
-        const m = partial.preview_url.match(/\.([^.]+)\.pages\.dev/);
-        if (m) pagesSubdomain = m[1]!;
-      }
-      return {
-        ...s,
-        pages_project: partial.pages_project ?? null,
-        pages_subdomain: pagesSubdomain,
-        zone_id: partial.zone_id ?? null,
-        staging_branch: partial.staging_branch ?? null,
-        preview_url: partial.preview_url ?? null,
-        saved_previews: partial.saved_previews ?? null,
-        custom_domain: partial.custom_domain ?? null,
-      };
-    });
-    parsed.deleted = parsed.deleted ?? [];
-    return parsed;
+    return parseDashboardIndex(content);
   } catch (error: unknown) {
     if (isNotFoundError(error)) {
       return { sites: [], deleted: [] };
@@ -257,21 +235,99 @@ export async function readDashboardIndex(
   }
 }
 
-/** Write dashboard-index.yaml to the network repo. */
+/**
+ * Decode dashboard-index.yaml from a Contents API response. Over 1 MB the API
+ * returns `encoding: "none"` and no content; treating that as an empty index
+ * would make the next read-modify-write wipe it, so fail loudly instead.
+ */
+function decodeIndexFile(data: { content?: string; encoding?: string; size?: number }): string {
+  if (data.encoding === "none" || (!data.content && data.size !== 0)) {
+    throw new Error(
+      `${DASHBOARD_INDEX_PATH} could not be read through the Contents API ` +
+      `(encoding "${data.encoding ?? "?"}", ${data.size ?? "?"} bytes — over the 1 MB limit?). ` +
+      "Refusing to continue, since writing it back would wipe the index.",
+    );
+  }
+  return Buffer.from(data.content ?? "", "base64").toString("utf-8");
+}
+
+/** Parse dashboard-index.yaml text, backfilling fields older entries lack. */
+function parseDashboardIndex(content: string): DashboardIndex {
+  const parsed = parseYaml(content) as DashboardIndex | null;
+  if (!parsed) return { sites: [], deleted: [] };
+  // Backfill new fields for entries written before pages_project/zone_id existed
+  parsed.sites = parsed.sites.map((s) => {
+    const partial = s as Partial<DashboardSiteEntry>;
+    let pagesSubdomain = partial.pages_subdomain ?? null;
+    if (!pagesSubdomain && partial.preview_url) {
+      const m = partial.preview_url.match(/\.([^.]+)\.pages\.dev/);
+      if (m) pagesSubdomain = m[1]!;
+    }
+    return {
+      ...s,
+      pages_project: partial.pages_project ?? null,
+      pages_subdomain: pagesSubdomain,
+      zone_id: partial.zone_id ?? null,
+      staging_branch: partial.staging_branch ?? null,
+      preview_url: partial.preview_url ?? null,
+      saved_previews: partial.saved_previews ?? null,
+      custom_domain: partial.custom_domain ?? null,
+    };
+  });
+  parsed.deleted = parsed.deleted ?? [];
+  return parsed;
+}
+
+/** Read dashboard-index.yaml fresh (Contents API, main) together with the
+ *  blob SHA of the version read. Pass that SHA to `writeDashboardIndex` as
+ *  `expectedSha` for a compare-and-swap write: GitHub rejects it (409) if
+ *  anyone committed the file since. `sha` is "" when the file doesn't exist. */
+export async function readDashboardIndexWithSha(): Promise<{ index: DashboardIndex; sha: string }> {
+  const octokit = getOctokit();
+  try {
+    const { data } = await octokit.repos.getContent({
+      owner: NETWORK_REPO_OWNER,
+      repo: NETWORK_REPO_NAME,
+      path: DASHBOARD_INDEX_PATH,
+      ref: "main",
+    });
+    if (Array.isArray(data) || !("content" in data)) {
+      return { index: { sites: [], deleted: [] }, sha: "" };
+    }
+    const content = decodeIndexFile(data);
+    return { index: parseDashboardIndex(content), sha: data.sha };
+  } catch (error: unknown) {
+    if (isNotFoundError(error)) {
+      return { index: { sites: [], deleted: [] }, sha: "" };
+    }
+    throw error;
+  }
+}
+
+/** Write dashboard-index.yaml to the network repo.
+ *  With `expectedSha` (from `readDashboardIndexWithSha`) the write is a
+ *  compare-and-swap against that version ("" = create the file); without it
+ *  the SHA comes from the tree cache (last-writer-wins — prefer
+ *  `writeIndexWithRetry` for read-modify-write). */
 export async function writeDashboardIndex(
   index: DashboardIndex,
-  message: string
+  message: string,
+  expectedSha?: string,
 ): Promise<void> {
   const octokit = getOctokit();
   const yamlContent = stringifyYaml(index, { lineWidth: 0 });
 
   let sha: string | undefined;
-  try {
-    const tree = await getTreeCached();
-    const entry = tree.find((f) => f.path === DASHBOARD_INDEX_PATH && f.type === "blob");
-    sha = entry?.sha;
-  } catch {
-    // File doesn't exist yet
+  if (expectedSha !== undefined) {
+    sha = expectedSha || undefined;
+  } else {
+    try {
+      const tree = await getTreeCached();
+      const entry = tree.find((f) => f.path === DASHBOARD_INDEX_PATH && f.type === "blob");
+      sha = entry?.sha;
+    } catch {
+      // File doesn't exist yet
+    }
   }
 
   await octokit.repos.createOrUpdateFileContents({
@@ -281,6 +337,10 @@ export async function writeDashboardIndex(
     message,
     content: Buffer.from(yamlContent).toString("base64"),
     sha,
+    // A compare-and-swap conflict (409) must reach writeIndexWithRetry at once:
+    // plugin-retry would otherwise retry it 3× (1 s + 4 s + 9 s) per attempt
+    // and push a request past the ~60 s gateway limit.
+    ...(expectedSha !== undefined ? { request: { retries: 0 } } : {}),
   });
 
   // Invalidate tree cache AFTER the write succeeds so subsequent reads
@@ -295,9 +355,7 @@ export async function updateSiteInIndex(
   domain: string,
   updates: Partial<DashboardSiteEntry>
 ): Promise<DashboardIndex> {
-  const MAX_RETRIES = 4;
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    const index = await readDashboardIndex({ fresh: true });
+  return writeIndexWithRetry((index) => {
     const siteIndex = index.sites.findIndex((s) => s.domain === domain);
     if (siteIndex === -1) {
       throw new Error(`Site ${domain} not found in dashboard index`);
@@ -307,13 +365,48 @@ export async function updateSiteInIndex(
       ...updates,
       last_updated: new Date().toISOString(),
     };
+  }, `dashboard: update ${domain}`);
+}
+
+const INDEX_WRITE_MAX_RETRIES = 4;
+
+/**
+ * Optimistic read-modify-write of dashboard-index.yaml. Each attempt reads the
+ * index fresh with its SHA, applies `mutate` to that fresh copy and writes it
+ * as a compare-and-swap against the SHA read. On a conflict (409/422 —
+ * someone committed the file in between) or a transient GitHub error (status
+ * ≥ 500, or none: a network error) it re-reads and re-applies, up to 4
+ * retries with a 200 ms × attempt backoff, so concurrent writers (two people,
+ * two replicas) never drop each other's changes.
+ *
+ * `mutate` edits the fresh index in place (or returns a replacement); it may
+ * throw to abort, and returns `null` when there is nothing to write (the
+ * fresh index is returned as is). `message` may be a function, evaluated
+ * after `mutate`, for messages that depend on the change. Returns the index
+ * written.
+ */
+export async function writeIndexWithRetry(
+  mutate: (fresh: DashboardIndex) => DashboardIndex | void | null,
+  message: string | (() => string),
+): Promise<DashboardIndex> {
+  for (let attempt = 0; attempt <= INDEX_WRITE_MAX_RETRIES; attempt++) {
+    const { index: fresh, sha } = await readDashboardIndexWithSha();
+    const result = mutate(fresh);
+    if (result === null) return fresh;
+    const next = result ?? fresh;
     try {
-      await writeDashboardIndex(index, `dashboard: update ${domain}`);
-      return index;
+      await writeDashboardIndex(next, typeof message === "function" ? message() : message, sha);
+      return next;
     } catch (err: unknown) {
       const status = (err as { status?: number }).status;
-      if ((status === 409 || status === 422) && attempt < MAX_RETRIES) {
-        // SHA conflict — another write landed first. Retry with fresh data.
+      // 409/422: SHA conflict — another write landed first. ≥ 500 or no
+      // status (network error, timeout): transient GitHub failure, since the
+      // CAS PUT runs with plugin-retry off. Either way re-read and re-apply:
+      // every mutator is idempotent on a fresh read, so a 5xx PUT that
+      // actually landed is re-applied harmlessly.
+      const retryable =
+        status === 409 || status === 422 || status === undefined || status >= 500;
+      if (retryable && attempt < INDEX_WRITE_MAX_RETRIES) {
         const delay = 200 * (attempt + 1);
         await new Promise((r) => setTimeout(r, delay));
         continue;
@@ -322,7 +415,7 @@ export async function updateSiteInIndex(
     }
   }
   // Unreachable, but satisfies TS return type.
-  throw new Error(`Failed to update ${domain} after ${MAX_RETRIES} retries`);
+  throw new Error(`Failed to write the dashboard index after ${INDEX_WRITE_MAX_RETRIES} retries`);
 }
 
 /** Move a site from the active list to the deleted (trash) list. */
@@ -575,21 +668,24 @@ export async function deleteFilesFromBranch(
   });
 }
 
-/** Add multiple new sites to the dashboard index. */
+/** Add multiple new sites to the dashboard index (skipping domains already
+ *  there). Goes through `writeIndexWithRetry`, so two site creations at once
+ *  (two people or two replicas) never drop each other. */
 export async function addSitesToIndex(
   entries: DashboardSiteEntry[]
 ): Promise<DashboardIndex> {
-  const index = await readDashboardIndex();
-  const existingDomains = new Set(index.sites.map((s) => s.domain));
-  const newEntries = entries.filter((e) => !existingDomains.has(e.domain));
-  index.sites.push(...newEntries);
-  if (newEntries.length > 0) {
-    await writeDashboardIndex(
-      index,
-      `dashboard: sync ${newEntries.length} domains from Cloudflare`
-    );
-  }
-  return index;
+  let added = 0;
+  return writeIndexWithRetry(
+    (index) => {
+      const existingDomains = new Set(index.sites.map((s) => s.domain));
+      const newEntries = entries.filter((e) => !existingDomains.has(e.domain));
+      if (newEntries.length === 0) return null;
+      index.sites.push(...newEntries);
+      added = newEntries.length;
+      return index;
+    },
+    () => `dashboard: sync ${added} domains from Cloudflare`,
+  );
 }
 
 /** Read raw file content from the network repo (or a specified repo). */
