@@ -4,6 +4,9 @@ import { hashToken, newToken } from "./tokens";
 
 const CONFIRM_TTL_MS = 10 * 60 * 1000;
 
+/** What a tool says when a two-step confirm token is used up, expired or for something else. */
+export const CONFIRM_FAILED = "That confirmation expired or doesn't match. Ask again.";
+
 function stable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stable);
   if (value && typeof value === "object") {

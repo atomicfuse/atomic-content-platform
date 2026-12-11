@@ -25,7 +25,7 @@ const GENERIC = new Set([
   "trending topics", "industry insights", "news", "reviews", "guides", "features", "general",
 ]);
 
-export function buildTopicPrompt(context: TopicSuggestionContext, avoid: readonly string[]): string {
+export function buildTopicPrompt(context: TopicSuggestionContext, avoid: readonly string[], count: number = TOPIC_COUNT): string {
   const info = [`Website name: "${context.siteName}"`];
   if (context.siteTagline) info.push(`Tagline: "${context.siteTagline}"`);
   if (context.theme?.trim()) info.push(`Site theme / editorial angle (PRIMARY signal): ${context.theme.trim()}`);
@@ -43,7 +43,7 @@ export function buildTopicPrompt(context: TopicSuggestionContext, avoid: readonl
 Website info:
 ${info.join("\n")}
 ${avoidBlock}
-Suggest exactly ${TOPIC_COUNT} content topics for this site. Each topic is a recurring section: an AI writer will publish article after article under it, sourced from current news and stories, so every topic must be able to produce dozens of distinct articles over months.
+Suggest exactly ${count} content topics for this site. Each topic is a recurring section: an AI writer will publish article after article under it, sourced from current news and stories, so every topic must be able to produce dozens of distinct articles over months.
 
 Rules:
 - Tightly tied to the theme and the audience. If the theme is narrow, stay inside it — a "funny memes" site gets meme/humor topics, never generic categories.
@@ -53,7 +53,7 @@ Rules:
 - 2–4 words each, Title Case, no emojis, no numbering.
 - NEVER generic labels such as "Latest News", "Expert Guides", "Tips & Advice", "In-Depth Reviews", "How-To Guides", "Trending Topics", "Industry Insights".
 
-Reply with ONLY a JSON array of exactly ${TOPIC_COUNT} strings.
+Reply with ONLY a JSON array of exactly ${count} strings.
 
 Examples of the quality expected:
 - Theme "Travel and eating while traveling" → ["Street Food Trails", "Wine & Brewery Trips", "Hidden Gem Destinations", "Food Festival Calendar"]
@@ -62,7 +62,7 @@ Examples of the quality expected:
 }
 
 /** Topics from the model's text, minus generic and already-suggested ones; null when unusable. */
-export function parseTopics(text: string, avoid: readonly string[]): string[] | null {
+export function parseTopics(text: string, avoid: readonly string[], count: number = TOPIC_COUNT): string[] | null {
   const match = text.match(/\[[\s\S]*\]/);
   if (!match) return null;
   let raw: unknown;
@@ -82,7 +82,7 @@ export function parseTopics(text: string, avoid: readonly string[]): string[] | 
     seen.add(key);
     out.push(topic);
   }
-  return out.length >= 2 ? out.slice(0, TOPIC_COUNT) : null;
+  return out.length >= 2 ? out.slice(0, count) : null;
 }
 
 /** One Gemini call. Null when the request fails or the answer is unusable (the caller decides the fallback). */
@@ -91,12 +91,13 @@ export async function requestTopicsFromGemini(
   avoid: readonly string[],
   apiKey: string,
   fetchFn: typeof fetch = fetch,
+  count: number = TOPIC_COUNT,
 ): Promise<string[] | null> {
   const res = await fetchFn(`${GEMINI_API_BASE}/${GEMINI_TEXT_MODEL}:generateContent?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      contents: [{ parts: [{ text: buildTopicPrompt(context, avoid) }] }],
+      contents: [{ parts: [{ text: buildTopicPrompt(context, avoid, count) }] }],
       generationConfig: {
         temperature: 1,
         maxOutputTokens: 400,
@@ -115,7 +116,7 @@ export async function requestTopicsFromGemini(
   const data = (await res.json()) as { candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string }> } }> };
   const candidate = data.candidates?.[0];
   const text = candidate?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  const topics = parseTopics(text, avoid);
+  const topics = parseTopics(text, avoid, count);
   if (!topics) console.warn(`[wizard:suggestTopics] unusable answer (finish=${candidate?.finishReason}): ${text.slice(0, 120)}`);
   return topics;
 }

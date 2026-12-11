@@ -13,7 +13,7 @@ import {
 } from "@/lib/github";
 import { bulkDeleteKV, deleteR2Objects } from "@/lib/cloudflare";
 import { getKvNamespaces, R2_BUCKET_PROD } from "@/lib/constants";
-import { revalidatePath } from "next/cache";
+import { safeRevalidatePath } from "@/lib/safe-revalidate";
 import { deleteArticlesMeta } from "@/lib/db/articles";
 
 /**
@@ -131,6 +131,6 @@ export async function publishStagingToProductionCore(domain: string): Promise<vo
   // Steps 4-6: Clean up deleted articles (prod KV → MongoDB → R2 images)
   await cleanupDeletedArticles(domain, deletedSlugs, stagingBranch);
 
-  revalidatePath("/");
-  revalidatePath(`/sites/${domain}`);
+  safeRevalidatePath("/");
+  safeRevalidatePath(`/sites/${domain}`);
 }

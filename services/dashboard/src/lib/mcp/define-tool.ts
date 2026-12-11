@@ -4,6 +4,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { roleAtLeast, type Role } from "@/lib/access";
 import { checkRate } from "./rate-limit";
 import { writeAudit } from "./audit";
+import { withDeadline } from "./timing";
 
 /** Who is calling a tool. Built per request after the bearer and access checks. */
 export interface McpCtx {
@@ -72,18 +73,6 @@ function refusalFor(role: Role, minRole: Role): string {
   return role === "viewer" ? VIEW_ONLY : `This needs ${minRole} access`;
 }
 
-async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new ToolTimeout(TIMED_OUT)), ms);
-  });
-  try {
-    return await Promise.race([work, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** What the client sees and what the audit row records for a failed call. */
 function describeFailure(tool: string, err: unknown): { client: string; audit: string } {
   if (err instanceof ToolTimeout) return { client: TIMED_OUT, audit: TIMED_OUT_AUDIT };
@@ -114,7 +103,7 @@ export function defineTool<S extends z.ZodRawShape>(def: ToolDef<S>): ToolRegist
           if (!checkRate(ctx.email, def.name, def.perMinute)) {
             throw new UserError(RATE_LIMITED);
           }
-          const value = await withTimeout(def.run(args, ctx), TOOL_TIMEOUT_MS);
+          const value = await withDeadline(def.run(args, ctx), TOOL_TIMEOUT_MS, () => new ToolTimeout(TIMED_OUT));
           result = okResult(value);
         } catch (err) {
           const failure = describeFailure(def.name, err);

@@ -59,7 +59,10 @@ vi.mock("@/lib/pipeline-reads", () => ({
   loadSiteStats: vi.fn(),
 }));
 
+vi.mock("../jobs", () => ({ getMcpJob: vi.fn() }));
+
 import { listAudit } from "../audit";
+import { getMcpJob } from "../jobs";
 import { loadQueueJobs, loadJob, loadAllSiteStats, loadSiteStats, loadSiteCosts, PipelineReadError } from "@/lib/pipeline-reads";
 import { READ_TOOLS, findRepeats, topicsOf, resetSiteStatsCacheForTests } from "../tools/read";
 import { resetRateLimitForTests } from "../rate-limit";
@@ -294,6 +297,43 @@ describe("get_job", () => {
     vi.mocked(loadJob).mockResolvedValue({ httpStatus: 404, body: { status: "error" } });
     const c = await connect(viewer);
     expect((await call(c, "get_job", { job_id: "9" })).text).toBe("No job called 9");
+  });
+  it("reads an MCP job (mcpjob_ ids) from Mongo with the caller's ctx, not from the pipeline", async () => {
+    vi.mocked(loadJob).mockClear();
+    vi.mocked(getMcpJob).mockResolvedValue({
+      job_id: "mcpjob_0123456789abcdef",
+      kind: "create_site",
+      owner: "friend@gmail.com",
+      status: "running",
+      current_step: "create",
+      steps: [{ name: "create", status: "running" }],
+      logs: [],
+      created_at: new Date("2026-12-11T10:00:00Z"),
+      heartbeat_at: new Date("2026-12-11T10:00:05Z"),
+      finished_at: null,
+    });
+    const c = await connect(viewer);
+    const res = await call<{ job_id: string; status: string; current_step: string }>(c, "get_job", {
+      job_id: "mcpjob_0123456789abcdef",
+    });
+    expect(res.data).toMatchObject({ job_id: "mcpjob_0123456789abcdef", status: "running", current_step: "create" });
+    expect(getMcpJob).toHaveBeenCalledWith("mcpjob_0123456789abcdef", viewer);
+    expect(loadJob).not.toHaveBeenCalled();
+  });
+  it("passes an MCP job's not-found message through", async () => {
+    const { UserError } = await import("../define-tool");
+    vi.mocked(getMcpJob).mockRejectedValue(new UserError("No job called mcpjob_ffffffffffffffff"));
+    const c = await connect(viewer);
+    expect((await call(c, "get_job", { job_id: "mcpjob_ffffffffffffffff" })).text).toBe(
+      "No job called mcpjob_ffffffffffffffff",
+    );
+  });
+  it("still sends pipeline ids to the pipeline", async () => {
+    vi.mocked(getMcpJob).mockClear();
+    vi.mocked(loadJob).mockResolvedValue({ httpStatus: 200, body: { status: "completed", progress: 100, result: { ok: 1 } } });
+    const c = await connect(viewer);
+    expect((await call(c, "get_job", { job_id: "1234" })).data).toEqual({ state: "completed", progress: 100, result: { ok: 1 } });
+    expect(getMcpJob).not.toHaveBeenCalled();
   });
 });
 

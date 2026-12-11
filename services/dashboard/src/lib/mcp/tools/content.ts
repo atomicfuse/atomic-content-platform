@@ -8,10 +8,11 @@ import { redisUrl } from "@/lib/infra-env";
 import { getGenerateQueue, isRedisReachable } from "@/lib/queue";
 import { getAgentUrl } from "@/lib/pipeline-reads";
 import { deleteArticleFromStagingCore } from "@/lib/site-actions";
+import type { DashboardSiteEntry } from "@/types/dashboard";
 import { defineTool, UserError, type McpCtx, type ToolRegistrar } from "../define-tool";
 import { findSite } from "../site-id";
-import { createConfirm, useConfirm } from "../confirm";
-import { computeTopicCoverage, topicsOf } from "./read";
+import { CONFIRM_FAILED, createConfirm, useConfirm } from "../confirm";
+import { computeTopicCoverage, topicsOf, type TopicCoverage } from "./read";
 
 const SITE_HELP = "Site slug or domain, e.g. wagnotes or wagnotes.com";
 const QUEUE_DOWN = "The generation queue is down, try again later";
@@ -111,7 +112,7 @@ async function queueCall<T>(what: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-interface QueuedJobRef {
+export interface QueuedJobRef {
   job_id: string | null;
   count: number | null;
   topic: string | null;
@@ -320,6 +321,136 @@ const generateDedicatedArticle = defineTool({
 
 const MAX_PER_TOPIC_JOB = 5;
 
+/** Generation jobs for this site that are waiting, delayed or running now (UserError when the queue is down). */
+export async function openGenerationJobs(domain: string): Promise<QueuedJobRef[]> {
+  return openJobsFor(await liveQueue(), domain);
+}
+
+export interface FillOptions {
+  minPerTopic: number;
+  /** Never plan the site past this many visible articles. */
+  maxTotal: number;
+  /** Most articles one job (one topic) asks for. */
+  maxPerJob: number;
+  /**
+   * Also top the site up towards this many articles, spread over the topics
+   * that have a source (fewest first). Without it, only short topics are filled.
+   */
+  topUpTo?: number;
+}
+
+export interface FillEnqueued {
+  topic: string;
+  count: number;
+  job_id: string | null;
+}
+
+export type FillOutcome =
+  /** The site config couldn't be read (null): nothing is known about its sources. */
+  | { kind: "no_config"; before: TopicCoverage }
+  | { kind: "no_sources"; before: TopicCoverage }
+  | { kind: "busy"; before: TopicCoverage; jobs: QueuedJobRef[] }
+  | { kind: "queued"; before: TopicCoverage; enqueued: FillEnqueued[]; needs_dedicated: string[] };
+
+interface PlannedFill {
+  topic: string;
+  source: string;
+  count: number;
+}
+
+/** What to queue per topic, from the current counts. Pure. */
+function planTopicFill(
+  before: TopicCoverage,
+  v2: string[],
+  opts: FillOptions,
+): { planned: PlannedFill[]; needsDedicated: string[] } {
+  // Emptiest topics first, so a small headroom goes where it helps most.
+  const short = [...before.topics]
+    .filter((t) => t.count < opts.minPerTopic)
+    .sort((a, b) => a.count - b.count);
+  let room = Math.max(0, opts.maxTotal - before.total);
+  const planned: PlannedFill[] = [];
+  const needsDedicated: string[] = [];
+  for (const t of short) {
+    const source = matchTopicV2(t.topic, v2);
+    if (!source) {
+      needsDedicated.push(t.topic);
+      continue;
+    }
+    const count = Math.min(opts.maxPerJob, opts.minPerTopic - t.count, room);
+    if (count <= 0) continue;
+    planned.push({ topic: t.topic, source, count });
+    room -= count;
+  }
+
+  if (opts.topUpTo !== undefined) {
+    let extra = Math.min(room, opts.topUpTo - before.total - planned.reduce((n, p) => n + p.count, 0));
+    const candidates = before.topics
+      .map((t) => ({ topic: t.topic, count: t.count, source: matchTopicV2(t.topic, v2) }))
+      .filter((t): t is { topic: string; count: number; source: string } => t.source !== undefined);
+    const plannedFor = (topic: string): PlannedFill | undefined => planned.find((p) => p.topic === topic);
+    while (extra > 0) {
+      // The topic with the fewest articles (counted + planned) that can still take one.
+      let pick: (typeof candidates)[number] | undefined;
+      let pickLevel = Infinity;
+      for (const c of candidates) {
+        const queued = plannedFor(c.topic)?.count ?? 0;
+        if (queued >= opts.maxPerJob) continue;
+        if (c.count + queued < pickLevel) {
+          pick = c;
+          pickLevel = c.count + queued;
+        }
+      }
+      if (!pick) break;
+      const entry = plannedFor(pick.topic);
+      if (entry) entry.count += 1;
+      else planned.push({ topic: pick.topic, source: pick.source, count: 1 });
+      extra -= 1;
+    }
+  }
+  return { planned, needsDedicated };
+}
+
+/**
+ * fill_topics' work, shared with launch_site's `fill` step: from the CURRENT
+ * staging counts, queue one generation job per topic that needs articles,
+ * under the spending cap. Queues nothing while the site already has open jobs
+ * (`busy`), so a re-run never double-queues.
+ */
+export async function fillTopicsCore(
+  entry: DashboardSiteEntry,
+  ctx: McpCtx,
+  opts: FillOptions,
+): Promise<FillOutcome> {
+  const domain = entry.domain;
+  await assertNotGrid(domain);
+  // Staging: the jobs write there, so articles not yet applied to live already count.
+  // Coverage counts the menu topics; the jobs target the topics_v2 sources.
+  const [before, config] = await Promise.all([
+    computeTopicCoverage(entry, opts.minPerTopic, "staging"),
+    getSiteConfig(domain, entry.staging_branch ?? undefined),
+  ]);
+  if (config === null) return { kind: "no_config", before };
+  const v2 = topicsV2Of(config);
+  if (v2.length === 0) return { kind: "no_sources", before };
+  const queue = await liveQueue();
+
+  const openJobs = await openJobsFor(queue, domain);
+  if (openJobs.length > 0) return { kind: "busy", before, jobs: openJobs };
+
+  const { planned, needsDedicated } = planTopicFill(before, v2, opts);
+  // Checked on the whole plan, so a refusal queues nothing.
+  assertUnderSpendingCap(domain, openJobs, planned.reduce((n, p) => n + p.count, 0));
+
+  const enqueued: FillEnqueued[] = [];
+  for (const p of planned) {
+    const job = await addJob(queue, jobData(domain, p.count, ctx, p.source));
+    // `topic` is the menu name, matching `before.topics`.
+    enqueued.push({ topic: p.topic, count: p.count, job_id: job.id ?? null });
+  }
+  return { kind: "queued", before, enqueued, needs_dedicated: needsDedicated };
+}
+
 const fillTopics = defineTool({
   name: "fill_topics",
   description:
@@ -336,51 +467,22 @@ const fillTopics = defineTool({
     if (target_total > max_total) throw new UserError("target_total can't be above max_total");
     const entry = await findSite(site);
     const domain = entry.domain;
-    await assertNotGrid(domain);
-    // Staging: the jobs write there, so articles not yet applied to live already count.
-    // Coverage counts the menu topics; the jobs target the topics_v2 sources.
-    const [before, config] = await Promise.all([
-      computeTopicCoverage(entry, min_per_topic, "staging"),
-      getSiteConfig(domain, entry.staging_branch ?? undefined),
-    ]);
-    const v2 = topicsV2Of(config);
-    if (v2.length === 0) return { before, enqueued: [], note: NO_TOPIC_SOURCES_NOTE };
-    const queue = await liveQueue();
-
-    const openJobs = await openJobsFor(queue, domain);
-    assertJobSlot(domain, openJobs);
-    if (openJobs.length > 0) {
-      return { before, enqueued: [], reason: busyReason(domain), jobs: openJobs };
+    const outcome = await fillTopicsCore(entry, ctx, {
+      minPerTopic: min_per_topic,
+      maxTotal: max_total,
+      maxPerJob: MAX_PER_TOPIC_JOB,
+    });
+    const before = outcome.before;
+    // A config that couldn't be read has no sources as far as this tool can tell (as before).
+    if (outcome.kind === "no_sources" || outcome.kind === "no_config") {
+      return { before, enqueued: [], note: NO_TOPIC_SOURCES_NOTE };
+    }
+    if (outcome.kind === "busy") {
+      assertJobSlot(domain, outcome.jobs);
+      return { before, enqueued: [], reason: busyReason(domain), jobs: outcome.jobs };
     }
 
-    // Emptiest topics first, so a small headroom goes where it helps most.
-    const short = [...before.topics]
-      .filter((t) => t.count < min_per_topic)
-      .sort((a, b) => a.count - b.count);
-    let room = Math.max(0, max_total - before.total);
-    const planned: Array<{ topic: string; source: string; count: number }> = [];
-    const needsDedicated: string[] = [];
-    for (const t of short) {
-      const source = matchTopicV2(t.topic, v2);
-      if (!source) {
-        needsDedicated.push(t.topic);
-        continue;
-      }
-      const count = Math.min(MAX_PER_TOPIC_JOB, min_per_topic - t.count, room);
-      if (count <= 0) continue;
-      planned.push({ topic: t.topic, source, count });
-      room -= count;
-    }
-    // Checked on the whole plan, so a refusal queues nothing.
-    assertUnderSpendingCap(domain, openJobs, planned.reduce((n, p) => n + p.count, 0));
-
-    const enqueued: Array<{ topic: string; count: number; job_id: string | null }> = [];
-    for (const p of planned) {
-      const job = await addJob(queue, jobData(domain, p.count, ctx, p.source));
-      // `topic` is the menu name, matching `before.topics`.
-      enqueued.push({ topic: p.topic, count: p.count, job_id: job.id ?? null });
-    }
-
+    const { enqueued, needs_dedicated: needsDedicated } = outcome;
     const added = new Map(enqueued.map((e) => [e.topic, e.count]));
     const queuedTotal = enqueued.reduce((n, e) => n + e.count, 0);
     return {
@@ -404,7 +506,6 @@ const fillTopics = defineTool({
 // ---------------------------------------------------------------------------
 
 const DELETE_EFFECT = "Removed from staging now; removed from the live site at the next Apply to Live";
-const CONFIRM_FAILED = "That confirmation expired or doesn't match. Ask again.";
 
 const deleteArticle = defineTool({
   name: "delete_article",
