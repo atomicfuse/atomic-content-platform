@@ -3,6 +3,8 @@ import { getAgentUrl } from "@/lib/grid-agent-url";
 import { getAllCategories, getTopTags } from "@/lib/reference-data";
 import { requestTopicsFromGemini, type TopicSuggestionContext } from "@/lib/topic-suggestions";
 import { saveSiteConfigCore } from "@/lib/site-config-save";
+import { updateSiteInIndex } from "@/lib/github";
+import { updateDashboardIndexEntry } from "@/lib/db/dashboard-index";
 import { WEEKDAYS, type Weekday } from "@/lib/site-create";
 import { defineTool, UserError, type ToolRegistrar } from "../define-tool";
 import { findSite } from "../site-id";
@@ -249,14 +251,32 @@ export async function applySiteChanges(domain: string, changes: SiteChanges): Pr
   return { updated };
 }
 
+/** The company values update_site takes; "none" clears it (the dashboard's "No company"). */
+export const COMPANY_CHOICES = ["ATL", "NGC", "none"] as const;
+export type CompanyChoice = (typeof COMPANY_CHOICES)[number];
+
+/**
+ * Set a site's company in dashboard-index.yaml (Git, compare-and-swap) and
+ * mirror it to MongoDB, like the dashboard's own company edit. "none" clears it.
+ */
+export async function setSiteCompany(domain: string, company: CompanyChoice): Promise<void> {
+  const value = company === "none" ? null : company;
+  await updateSiteInIndex(domain, { company: value });
+  await updateDashboardIndexEntry(domain, { company: value });
+}
+
 const updateSite = defineTool({
   name: "update_site",
   description:
-    "Change settings on a site: GA4 id, groups, vertical, publishing days and pace, logo heights and menu font size. Only the fields you pass change.",
+    "Change settings on a site: company (ATL, NGC or none), GA4 id, groups, vertical, publishing days and pace, logo heights and menu font size. Only the fields you pass change.",
   minRole: "editor",
   perMinute: 10,
   input: {
     site: z.string().min(1).describe("Site slug or domain"),
+    company: z
+      .enum(COMPANY_CHOICES)
+      .optional()
+      .describe('ATL, NGC, or "none" for no company. Set it only when the person asks for it.'),
     ga4: z.string().optional().describe("GA4 measurement id, like G-ABC123XYZ9"),
     groups: z.array(z.string()).optional().describe("Group ids; replaces the site's groups"),
     vertical: z.string().optional(),
@@ -267,10 +287,17 @@ const updateSite = defineTool({
     menu_item_font_size: z.number().optional().describe("10 to 24"),
   },
   async run(args) {
-    const { site: siteInput, ...changes } = args;
-    if (Object.values(changes).every((v) => v === undefined)) throw new UserError("Nothing to update");
+    const { site: siteInput, company, ...changes } = args;
+    const hasConfigChanges = Object.values(changes).some((v) => v !== undefined);
+    if (!hasConfigChanges && company === undefined) throw new UserError("Nothing to update");
     const site = await findSite(siteInput);
-    return applySiteChanges(site.domain, changes);
+    // The config save checks its fields first, so a bad value changes nothing.
+    const { updated } = hasConfigChanges ? await applySiteChanges(site.domain, changes) : { updated: [] };
+    if (company !== undefined) {
+      await setSiteCompany(site.domain, company);
+      updated.push("company");
+    }
+    return { updated };
   },
 });
 

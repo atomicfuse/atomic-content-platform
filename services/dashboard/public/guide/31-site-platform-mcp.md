@@ -64,7 +64,7 @@ Long jobs (creating a site, attaching a domain, going live, vetting, backlinks) 
 
 **create_site** (editor). Creates a new site on staging: its settings, dashboard entry and logo, then waits for the staging preview. Runs as a job. Creates queue behind each other on the server, but one at a time is easier to follow. No confirmation, because the site isn't public yet.
 
-**update_site** (editor). Changes settings on a site: GA4 id, groups, category, publishing days (1 or 2 different weekdays) and pace, logo heights and menu font size. Only the fields you give change. **Groups replace the whole list**: to add `ready`, read the site's groups with **get_site** first and pass them plus `ready`. (**launch_site** adds `ready` for you.) No confirmation.
+**update_site** (editor). Changes settings on a site: company (ATL, NGC or none), GA4 id, groups, category, publishing days (1 or 2 different weekdays) and pace, logo heights and menu font size. Only the fields you give change. **Groups replace the whole list**: to add `ready`, read the site's groups with **get_site** first and pass them plus `ready`. (**launch_site** adds `ready` for you.) No confirmation.
 
 **list_available_zones** (viewer). Lists the Cloudflare domains that can still be attached to a site. No confirmation.
 
@@ -78,7 +78,7 @@ Long jobs (creating a site, attaching a domain, going live, vetting, backlinks) 
 
 **launch_site** (editor). The whole setup as one job, about 1 to 1.5 hours. In order: creates the site, fills its topics (30 to 35 articles, at least 3 per topic), waits for the articles, checks the topic coverage, sets GA4, the header defaults and the **ready** group (added to the site's own groups), and after your go-ahead publishes, attaches the domain and checks the live site.
 
-- **You give it:** the slug, site name, category, 4 or 5 topics, the GA4 id and the custom domain. **Optional:** tagline, theme, audience, tone, publishing days (1 or 2), articles per day (1 or 2), company, extra groups and header sizes.
+- **You give it:** the slug, site name, category, 4 or 5 topics, the GA4 id and the custom domain. **Optional:** tagline, theme, audience, tone, publishing days (1 or 2), articles per day (1 or 2), company (only if you ask for one; otherwise the site has no company), extra groups and header sizes.
 - **The domain must already be a Cloudflare zone** (Claude checks with **list_available_zones** first). A domain that isn't one, or is attached to another site, is refused at once.
 - **Make the Google Analytics property first.** The GA4 id is required when the launch starts. Claude does it in your Chrome and gives itself the `G-` id.
 

@@ -385,7 +385,10 @@ export const CREATE_SITE_BASE_INPUT = {
     .optional()
     .describe("1–2 publishing days; default 2 random weekdays"),
   articles_per_day: z.union([z.literal(1), z.literal(2)]).optional().describe("Default 1"),
-  company: z.enum(["ATL", "NGC"]).optional(),
+  company: z
+    .enum(["ATL", "NGC"])
+    .optional()
+    .describe("Only when the person names a company; leave it out for no company (the default)"),
   groups: z.array(z.string()).optional().describe("Existing group ids, in merge order"),
 };
 

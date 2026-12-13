@@ -69,7 +69,7 @@ Pick one of these:
 
 Inputs:
 - **Required:** `slug`, `site_name`, `vertical` (category), `topics` (4 or 5, with the filters from `suggest_topics`), `ga4` (the `G-` id from Step 2) and `custom_domain`.
-- **Optional:** `tagline`, `theme`, `audience`, `tone`, `preferred_days` (1 or 2 different weekdays; default 2 random weekdays), `articles_per_day` (1 or 2; default 1), `company` (ATL or NGC), `groups` (existing group ids; `ready` is added for you) and `header` (`logo_height`, `logo_height_footer`, `menu_item_font_size`).
+- **Optional:** `tagline`, `theme`, `audience`, `tone`, `preferred_days` (1 or 2 different weekdays; default 2 random weekdays), `articles_per_day` (1 or 2; default 1), `company` (ATL or NGC: **leave it out unless the person names one**; the default is no company), `groups` (existing group ids; `ready` is added for you) and `header` (`logo_height`, `logo_height_footer`, `menu_item_font_size`).
 - `custom_domain` must already be a Cloudflare zone: call `list_available_zones` first. A domain that isn't one, or is attached to another site, is refused at once.
 
 The steps, in order: create the site → fill the topics (30 to 35 articles, at least 3 per topic) → wait for the articles → **coverage gate** → settings (GA4, header sizes, `ready` added to the site's own groups) → **go-live confirmation** → go live (publish) → attach the domain → verify the live site.
@@ -82,7 +82,7 @@ It can stop in two places. **Both work the same way:** `get_job` shows a summary
 
 **Abandoning a launch:** an open launch (running, or stopped at a gate, however long ago) holds its slug and its domain until it finishes or is cancelled, so nobody can create that slug or launch or attach that domain meanwhile. (An interrupted one stops holding them.) To give up on one, call `cancel_job` with the job id. It works on a job waiting at a gate or interrupted (not one running right now), for the job's owner or an admin. The job ends failed ("Cancelled by <email>") and can't be resumed; the domain is free again. If the launch had already created the site, that site stays (and its slug stays taken), so a new launch for the same domain needs a new slug.
 
-**B. Step by step**, when you need more control: `create_site`, `fill_topics`, `update_site` (GA4, header sizes, and groups: **groups replace the whole list**, so read the site's groups with `get_site` first and pass them plus `ready`), `publish_live`, then `list_available_zones` and `attach_domain`, then `verify_live`. Each background tool returns a `job_id` to follow with `get_job`.
+**B. Step by step**, when you need more control: `create_site`, `fill_topics`, `update_site` (GA4, header sizes, company, and groups: **groups replace the whole list**, so read the site's groups with `get_site` first and pass them plus `ready`), `publish_live`, then `list_available_zones` and `attach_domain`, then `verify_live`. Each background tool returns a `job_id` to follow with `get_job`.
 
 ## Step 4: Thin topics (dedicated articles)
 
