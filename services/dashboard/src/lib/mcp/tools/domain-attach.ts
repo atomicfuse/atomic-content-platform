@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getDashboardIndex } from "@/lib/db/dashboard-index";
 import { attachCustomDomainCore, getAvailableZonesCore } from "@/lib/site-domain";
+import type { ExtraHostnamesReport } from "@/lib/extra-hostnames";
 import type { DashboardSiteEntry } from "@/types/dashboard";
 import { defineTool, UserError, type McpCtx, type ToolRegistrar } from "../define-tool";
 import { findSite, normalizeDomainInput, normalizeSiteInput } from "../site-id";
@@ -46,6 +47,8 @@ export interface AttachResult {
   site: string;
   domain: string;
   status: "Live";
+  /** www. on the worker and en. on a cf-static-mkt Pages project (absent in jobs from before them). */
+  extra_hostnames?: ExtraHostnamesReport;
 }
 
 function sameDomain(a: string | null, b: string): boolean {
@@ -128,17 +131,18 @@ const CORE_CLASH = /^Custom domain "([^"]+)" is already attached to site "([^"]+
  * Every side effect of attachCustomDomainCore on the same site is safe to repeat.
  */
 export async function attachDomainUnderLock({ site, domain, zone_id }: AttachInput): Promise<AttachResult> {
+  let extras: ExtraHostnamesReport;
   try {
-    await withLock(SITE_CREATE_LOCK, SITE_CREATE_LOCK_TTL_MS, () => attachCustomDomainCore(site, domain, zone_id), {
+    ({ extras } = await withLock(SITE_CREATE_LOCK, SITE_CREATE_LOCK_TTL_MS, () => attachCustomDomainCore(site, domain, zone_id), {
       waitMs: SITE_CREATE_LOCK_WAIT_MS,
-    });
+    }));
   } catch (err) {
     if (err instanceof UserError && err.message === LOCK_BUSY_MESSAGE) throw new UserError(LOCK_BUSY_IN_JOB);
     const clash = err instanceof Error && !(err instanceof UserError) ? CORE_CLASH.exec(err.message) : null;
     if (clash?.[1] && clash[2]) throw new UserError(alreadyAttachedElsewhere(clash[1], clash[2]));
     throw err;
   }
-  return { attached: true, site, domain, status: "Live" } satisfies AttachResult;
+  return { attached: true, site, domain, status: "Live", extra_hostnames: extras } satisfies AttachResult;
 }
 
 async function runAttach(job: JobHandle<AttachInput>): Promise<AttachResult> {

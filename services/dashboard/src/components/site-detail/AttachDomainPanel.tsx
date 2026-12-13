@@ -38,7 +38,13 @@ export function AttachDomainPanel({
     if (!selectedZone) return;
     startTransition(async () => {
       try {
-        await attachCustomDomain(domain, selectedZone.domain, selectedZone.zoneId);
+        const { extras } = await attachCustomDomain(domain, selectedZone.domain, selectedZone.zoneId);
+        // The page reloads right away, so anything left to do by hand is shown before that.
+        const byHand = [extras.www, extras.en].filter((s) => s.state === "manual").map((s) => s.detail);
+        const notes = [...byHand, ...extras.warnings];
+        if (notes.length > 0) {
+          window.alert(`${selectedZone.domain} is live. Still to do in Cloudflare:\n\n- ${notes.join("\n- ")}`);
+        }
         setSelectedZone(null);
         await fetch("/api/cache-flush", { method: "POST" });
         window.location.reload();

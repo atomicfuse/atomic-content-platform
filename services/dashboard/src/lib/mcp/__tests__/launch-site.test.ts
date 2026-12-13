@@ -113,6 +113,14 @@ vi.mock("../tools/read", async (importOriginal) => {
 
 import { createSiteCore } from "@/lib/site-create";
 import { attachCustomDomainCore, goLiveCore } from "@/lib/site-domain";
+import type { ExtraHostnamesReport } from "@/lib/extra-hostnames";
+
+/** What attachCustomDomainCore reports for www. and en. */
+const EXTRAS: ExtraHostnamesReport = {
+  www: { hostname: "www.wagnotes.com", state: "already_there", detail: "www.wagnotes.com is already on atl-sites-workers-manager." },
+  en: { hostname: "en.wagnotes.com", state: "added", project: "cf-static-mkt-2", detail: "Added en.wagnotes.com to cf-static-mkt-2 (23 of 100)." },
+  warnings: [],
+};
 import { publishStagingToProductionCore } from "@/lib/publish-staging";
 import { verifyLiveSite } from "@/lib/live-verify";
 import { saveSiteConfigCore, type SaveSiteInput } from "@/lib/site-config-save";
@@ -328,11 +336,11 @@ beforeEach(() => {
     const e = index.sites.find((s) => s.domain === site)!;
     e.custom_domain = domain;
     e.status = "Live";
-    return { success: true };
+    return { success: true, extras: EXTRAS };
   });
   publishMock.mockClear();
   verifyMock.mockReset();
-  verifyMock.mockResolvedValue({ checks: [], all_ok: true });
+  verifyMock.mockResolvedValue({ checks: [], all_ok: true, hostnames: [] });
   saveMock.mockReset();
   saveMock.mockImplementation(async (input: SaveSiteInput) => {
     const u = (input.configUpdates ?? {}) as Record<string, unknown>;
@@ -539,6 +547,7 @@ describe("launch_site job", () => {
       site: "wagnotes",
       custom_domain: "wagnotes.com",
       live_url: "https://wagnotes.com",
+      extra_hostnames: EXTRAS,
       verify: { all_ok: true },
     });
     expect(createMock).toHaveBeenCalledTimes(1);

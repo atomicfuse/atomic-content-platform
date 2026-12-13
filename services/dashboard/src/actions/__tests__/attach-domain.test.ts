@@ -105,6 +105,13 @@ vi.mock("@/lib/hidden-domains", () => ({
   readHiddenDomains: (...args: unknown[]) => mockReadHiddenDomains(...args),
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+// www. and en. have their own tests (lib/__tests__/extra-hostnames.test.ts).
+const EXTRAS = vi.hoisted(() => ({
+  www: { hostname: "www.x.com", state: "already_there" as const, detail: "" },
+  en: { hostname: "en.x.com", state: "already_there" as const, detail: "" },
+  warnings: [] as string[],
+}));
+vi.mock("@/lib/extra-hostnames", () => ({ ensureExtraHostnames: vi.fn(async () => EXTRAS) }));
 
 // --- Helpers ---
 
@@ -208,7 +215,7 @@ describe("attachCustomDomain", () => {
       "zone-123",
     );
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, extras: EXTRAS });
 
     // Custom Domain was registered on the worker
     expect(mockRegisterWorkerCustomDomain).toHaveBeenCalledWith(
@@ -260,7 +267,7 @@ describe("attachCustomDomain", () => {
       "zone-123",
     );
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, extras: EXTRAS });
 
     // deleteConflictingDnsRecords was called to clean up
     expect(mockDeleteConflictingDnsRecords).toHaveBeenCalledWith(

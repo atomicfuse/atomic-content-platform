@@ -39,6 +39,14 @@ vi.mock("../locks", async (importOriginal) => {
 });
 
 import { attachCustomDomainCore, getAvailableZonesCore } from "@/lib/site-domain";
+import type { ExtraHostnamesReport } from "@/lib/extra-hostnames";
+
+/** What attachCustomDomainCore reports for www. and en. */
+const EXTRAS: ExtraHostnamesReport = {
+  www: { hostname: "www.wagnotes.com", state: "already_there", detail: "www.wagnotes.com is already on atl-sites-workers-manager." },
+  en: { hostname: "en.wagnotes.com", state: "added", project: "cf-static-mkt-2", detail: "Added en.wagnotes.com to cf-static-mkt-2 (23 of 100)." },
+  warnings: [],
+};
 import { LOCK_BUSY_MESSAGE, withLock } from "../locks";
 import { DOMAIN_ATTACH_TOOLS } from "../tools/domain-attach";
 import { getMcpJob, resumeJob } from "../jobs";
@@ -101,7 +109,7 @@ beforeEach(() => {
   resetMcpIndexesForTests();
   fake.cols.clear();
   attachMock.mockClear();
-  attachMock.mockImplementation(async () => ({ success: true }));
+  attachMock.mockImplementation(async () => ({ success: true, extras: EXTRAS }));
   zonesMock.mockClear();
   sites = [
     { domain: "wagnotes", custom_domain: null, status: "Ready", staging_branch: "staging/wagnotes" },
@@ -194,7 +202,7 @@ describe("attach_domain", () => {
     let lockHeld: unknown[] = [];
     attachMock.mockImplementationOnce(async () => {
       lockHeld = (fake.cols.get("mcp_locks")?.docs ?? []).map((d) => d._id);
-      return { success: true };
+      return { success: true, extras: EXTRAS };
     });
     const c = await connect(editor);
     const token = await dryRun(c);
@@ -213,7 +221,13 @@ describe("attach_domain", () => {
     const view = await getMcpJob(r.data.job_id, editor);
     expect(view.kind).toBe("attach_domain");
     expect(view.steps).toEqual([expect.objectContaining({ name: "attach", status: "done" })]);
-    expect(view.result).toEqual({ attached: true, site: "wagnotes", domain: "wagnotes.com", status: "Live" });
+    expect(view.result).toEqual({
+      attached: true,
+      site: "wagnotes",
+      domain: "wagnotes.com",
+      status: "Live",
+      extra_hostnames: EXTRAS,
+    });
     // The attach runs under the site-create lock, which is released afterwards.
     expect(lockHeld).toEqual(["site-create"]);
     expect(fake.cols.get("mcp_locks")?.docs.length ?? 0).toBe(0);
@@ -375,7 +389,13 @@ describe("attach_domain", () => {
     expect(attachMock).toHaveBeenLastCalledWith("wagnotes", "wagnotes.com", "zone-wag");
     const view = await getMcpJob(r.data.job_id, editor);
     expect(view.steps).toEqual([expect.objectContaining({ name: "attach", status: "done" })]);
-    expect(view.result).toEqual({ attached: true, site: "wagnotes", domain: "wagnotes.com", status: "Live" });
+    expect(view.result).toEqual({
+      attached: true,
+      site: "wagnotes",
+      domain: "wagnotes.com",
+      status: "Live",
+      extra_hostnames: EXTRAS,
+    });
   });
 
   it("waits for the site-create lock as long as create_site does (10 minutes), with the same lock name and ttl", async () => {

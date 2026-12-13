@@ -142,6 +142,20 @@ describe("verifyLiveSite", () => {
     expect(fetchMock).toHaveBeenCalledWith(`https://wagnotes.com${ISLAND_PATH}`, expect.anything());
   });
 
+  it("reports www. and en. separately, without counting them in all_ok", async () => {
+    stubFetch({
+      ...ALL_OK,
+      "https://www.wagnotes.com/": { status: 200, finalUrl: "https://www.wagnotes.com/" },
+      // en. is missing: the stub answers 404.
+    });
+    const r = await verifyLiveSite(BASE_INPUT);
+    expect(r.all_ok).toBe(true);
+    expect(r.hostnames).toEqual([
+      { name: "www", url: "https://www.wagnotes.com/", ok: true, status: 200 },
+      { name: "en", url: "https://en.wagnotes.com/", ok: false, status: 404 },
+    ]);
+  });
+
   it("the island without the site's G- id -> GA not ok", async () => {
     stubFetch({
       ...ALL_OK,

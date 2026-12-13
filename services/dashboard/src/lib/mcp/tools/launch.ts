@@ -32,6 +32,7 @@ import {
   zoneIdFor,
   type AttachResult,
 } from "./domain-attach";
+import type { ExtraHostnamesReport } from "@/lib/extra-hostnames";
 import { MIN_PER_TOPIC, publishUnderLock, READY_GROUP, refusal, runGoLiveChecks, verifyLiveEntry } from "./golive";
 import { sleep } from "../timing";
 
@@ -96,6 +97,8 @@ interface LaunchResult {
   custom_domain: string;
   live_url: string;
   status: string;
+  /** www. on the worker and en. on a cf-static-mkt Pages project. */
+  extra_hostnames?: ExtraHostnamesReport;
   verify: LiveVerifyResult & { error?: string };
 }
 
@@ -283,7 +286,7 @@ async function verifyStep(site: string, domain: string, s: StepControl): Promise
       message = "The live checks couldn't run; it has been logged.";
     }
     s.note(`${message} Run verify_live later.`);
-    return { checks: [], all_ok: false, error: message };
+    return { checks: [], all_ok: false, hostnames: [], error: message };
   }
 }
 
@@ -338,6 +341,7 @@ export async function runLaunchSite(job: JobHandle<LaunchJobInput>): Promise<Lau
     custom_domain: input.custom_domain,
     live_url: `https://${input.custom_domain}`,
     status: attached.status,
+    ...(attached.extra_hostnames ? { extra_hostnames: attached.extra_hostnames } : {}),
     verify,
   };
 }

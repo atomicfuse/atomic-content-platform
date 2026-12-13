@@ -58,6 +58,15 @@ vi.mock("@/lib/cloudflare", () => ({
 vi.mock("@/lib/domains-dashboard", () => ({ fetchBlacklistedDomains: vi.fn().mockResolvedValue(new Set(["badzone.com"])) }));
 vi.mock("@/lib/hidden-domains", () => ({ readHiddenDomains: vi.fn().mockResolvedValue(new Set(["hiddenzone.com"])) }));
 vi.mock("@/lib/email-routing", () => ({ enableEmailRouting: vi.fn(), createEmailRoutingRule: vi.fn() }));
+const extras = vi.hoisted(() => ({
+  report: {
+    www: { hostname: "www.trailnotes.com", state: "added", detail: "Added www.trailnotes.com to atl-sites-workers-manager." },
+    en: { hostname: "en.trailnotes.com", state: "already_there", project: "cf-static-mkt-2", detail: "en.trailnotes.com is already on cf-static-mkt-2 (active)." },
+    warnings: [],
+  },
+  ensure: vi.fn(),
+}));
+vi.mock("@/lib/extra-hostnames", () => ({ ensureExtraHostnames: (...a: unknown[]) => extras.ensure(...a) }));
 vi.mock("@/lib/publish-staging", () => ({
   publishSiteToMain: vi.fn().mockResolvedValue([]),
   cleanupDeletedArticles: vi.fn().mockResolvedValue(undefined),
@@ -125,6 +134,7 @@ beforeEach(() => {
   process.env.AUTH_GATE_MODE = "enforce";
   dbIndex.update.mockResolvedValue(undefined);
   cf.registerWorkerCustomDomain.mockResolvedValue({ id: "cd-1" });
+  extras.ensure.mockResolvedValue(extras.report);
   cf.deregisterWorkerCustomDomain.mockResolvedValue(undefined);
   cf.putKVEntry.mockResolvedValue(undefined);
   cf.deleteKVEntry.mockResolvedValue(undefined);
@@ -167,8 +177,13 @@ describe("cores never read the session", () => {
   });
 
   it("attachCustomDomainCore attaches without reading the session", async () => {
-    expect(await attachCustomDomainCore("trailnotes", "trailnotes.com", "zone-1")).toEqual({ success: true });
+    expect(await attachCustomDomainCore("trailnotes", "trailnotes.com", "zone-1")).toEqual({
+      success: true,
+      extras: extras.report,
+    });
     expect(cf.registerWorkerCustomDomain).toHaveBeenCalledWith("trailnotes.com", "zone-1", "trailnotes");
+    // www. and en. are checked last, after the root is registered.
+    expect(extras.ensure).toHaveBeenCalledWith("trailnotes.com", "zone-1", "trailnotes");
     expect(gitSite()).toMatchObject({ custom_domain: "trailnotes.com", zone_id: "zone-1", status: "Live", worker_pending_dns: false });
     expect(authMock).not.toHaveBeenCalled();
     expect(requireRole).not.toHaveBeenCalled();
@@ -266,6 +281,8 @@ describe("attach / detach index writes are compare-and-swap with retry", () => {
     expect(gitSite()).toMatchObject({ custom_domain: null, status: "Ready", zone_id: null, worker_pending_dns: true });
     const lastCommit = api.createOrUpdateFileContents.mock.calls.at(-1)![0] as { message: string };
     expect(lastCommit.message).toContain("rollback");
+    // A failed attach never touches www. or en.
+    expect(extras.ensure).not.toHaveBeenCalled();
   });
 
   it("attach: a site whose folder equals the custom domain is not spliced out as a dupe", async () => {
