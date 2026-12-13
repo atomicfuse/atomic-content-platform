@@ -26,7 +26,7 @@ export const LIVE_BODY_MAX_BYTES = 2 * 1024 * 1024;
 export const GA_STAGING_NOTE =
   "(GA id read from the staging config; publish pending changes first if you just changed it)";
 
-export type LiveCheckName = "homepage" | "article" | "category" | "ga";
+export type LiveCheckName = "homepage" | "article" | "category" | "ga" | "www" | "en";
 
 export interface LiveCheck {
   name: LiveCheckName;
@@ -40,6 +40,11 @@ export interface LiveCheck {
 export interface LiveVerifyResult {
   checks: LiveCheck[];
   all_ok: boolean;
+  /**
+   * `www.<domain>` and `en.<domain>` load. Shown for information: they don't
+   * count towards `all_ok` (older sites may not have them).
+   */
+  hostnames: LiveCheck[];
 }
 
 interface LiveVerifyBase {
@@ -278,12 +283,17 @@ export async function verifyLiveSite(input: LiveVerifyInput): Promise<LiveVerify
   const origin = `https://${input.customDomain}`;
   const homepageUrl = `${origin}/`;
 
-  const [homepage, article, category] = await Promise.all([
+  const wwwUrl = `https://www.${input.customDomain}/`;
+  const enUrl = `https://en.${input.customDomain}/`;
+
+  const [homepage, article, category, www, en] = await Promise.all([
     fetchWithTimeout(homepageUrl, input.customDomain, true),
     articleCheck(input, origin),
     categoryCheck(input, origin),
+    pageCheck("www", wwwUrl, input.customDomain),
+    pageCheck("en", enUrl, input.customDomain),
   ]);
   const ga = await gaCheck(homepage, origin, input);
   const checks = [toCheck("homepage", homepageUrl, homepage), article, category, ga];
-  return { checks, all_ok: checks.every((c) => c.ok) };
+  return { checks, all_ok: checks.every((c) => c.ok), hostnames: [www, en] };
 }

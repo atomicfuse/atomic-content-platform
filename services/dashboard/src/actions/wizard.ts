@@ -25,6 +25,7 @@ import { updateDashboardIndexEntry } from "@/lib/db/dashboard-index";
 import { requireRole } from "@/lib/access";
 import { publishStagingToProductionCore } from "@/lib/publish-staging";
 import { createSiteCore, type StagingResult } from "@/lib/site-create";
+import type { ExtraHostnamesReport } from "@/lib/extra-hostnames";
 import {
   attachCustomDomainCore,
   detachCustomDomainCore,
@@ -128,7 +129,7 @@ export async function attachCustomDomain(
   domain: string,
   customDomain: string,
   zoneId: string,
-): Promise<{ success: true }> {
+): Promise<{ success: true; extras: ExtraHostnamesReport }> {
   await requireRole("editor");
   return attachCustomDomainCore(domain, customDomain, zoneId);
 }

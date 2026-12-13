@@ -381,7 +381,7 @@ export async function verifyLiveEntry(entry: DashboardSiteEntry): Promise<LiveVe
 const verifyLive = defineTool({
   name: "verify_live",
   description:
-    "Check a live site on its custom domain: the homepage, the newest article, the first topic's page and that the analytics island carries its GA4 id. Each fetch gives up after 10 seconds.",
+    "Check a live site on its custom domain: the homepage, the newest article, the first topic's page and that the analytics island carries its GA4 id, plus whether www.<domain> and en.<domain> load (`hostnames`, not counted in all_ok); each fetch gives up after 10 seconds.",
   minRole: "viewer",
   perMinute: 60,
   input: { site: z.string().describe(SITE_HELP) },

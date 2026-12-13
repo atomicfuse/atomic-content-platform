@@ -37,6 +37,7 @@ import { enableEmailRouting, createEmailRoutingRule } from "@/lib/email-routing"
 import { fetchBlacklistedDomains } from "@/lib/domains-dashboard";
 import { readHiddenDomains } from "@/lib/hidden-domains";
 import { cleanupDeletedArticles, publishSiteToMain } from "@/lib/publish-staging";
+import { ensureExtraHostnames, type ExtraHostnamesReport } from "@/lib/extra-hostnames";
 
 /**
  * Merge staging branch to main and update status to Ready.
@@ -217,7 +218,7 @@ export async function attachCustomDomainCore(
   domain: string,
   customDomain: string,
   zoneId: string,
-): Promise<{ success: true }> {
+): Promise<{ success: true; extras: ExtraHostnamesReport }> {
   // --- Step 1: Write to dashboard-index ---
   // EC-7: Read fresh (bypass 30s TTL cache) to minimise the race window
   // where two users attach the same custom domain concurrently.
@@ -432,10 +433,16 @@ export async function attachCustomDomainCore(
     }
   }
 
+  // --- Step 6: www. on the worker and en. on a cf-static-mkt Pages project ---
+  // Each is skipped when it already exists (people may still add them by
+  // hand). Never throws and never undoes the attach: what couldn't be done is
+  // reported as a manual step.
+  const extras = await ensureExtraHostnames(customDomain, resolvedZoneId, domain);
+
   safeRevalidatePath('/');
   safeRevalidatePath(`/sites/${domain}`);
 
-  return { success: true };
+  return { success: true, extras };
 }
 
 export async function detachCustomDomainCore(
