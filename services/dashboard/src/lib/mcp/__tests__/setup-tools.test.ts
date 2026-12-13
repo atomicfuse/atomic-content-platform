@@ -9,10 +9,12 @@ vi.mock("../audit", () => ({
   writeAudit: vi.fn(async () => undefined),
   listAudit: vi.fn(async () => []),
 }));
+const indexMongo = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("@/lib/db/dashboard-index", () => ({
   getDashboardIndex: async (): Promise<unknown> => ({
     sites: [{ domain: "wagnotes", custom_domain: "wagnotes.com", status: "Live", vertical: "Pets", staging_branch: "staging/wagnotes" }],
   }),
+  updateDashboardIndexEntry: (...a: unknown[]): unknown => indexMongo.update(...a),
 }));
 vi.mock("@/lib/grid-agent-url", () => ({ getAgentUrl: (): string => "http://pipeline.test" }));
 vi.mock("@/lib/reference-data", () => ({
@@ -25,7 +27,9 @@ vi.mock("@/lib/reference-data", () => ({
 }));
 const gemini = vi.fn();
 vi.mock("@/lib/topic-suggestions", () => ({ requestTopicsFromGemini: (...a: unknown[]): unknown => gemini(...a) }));
+const indexGit = vi.hoisted(() => ({ update: vi.fn() }));
 vi.mock("@/lib/github", () => ({
+  updateSiteInIndex: (...a: unknown[]): unknown => indexGit.update(...a),
   listNetworkDirectory: vi.fn(async () => [
     { name: "pets.yaml", type: "file", path: "groups/pets.yaml" },
     { name: "news.yaml", type: "file", path: "groups/news.yaml" },
@@ -219,6 +223,41 @@ describe("update_site", () => {
     resetRateLimitForTests();
     save.mockReset();
     save.mockResolvedValue({ status: "ok" });
+    indexGit.update.mockReset();
+    indexGit.update.mockResolvedValue({ sites: [] });
+    indexMongo.update.mockReset();
+    indexMongo.update.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ["ATL", "ATL"],
+    ["NGC", "NGC"],
+    ["none", null],
+  ] as const)("sets company %s in the site list (Git and MongoDB) without touching the config", async (company, stored) => {
+    const client = await connect(editor);
+    const r = await call<{ updated: string[] }>(client, "update_site", { site: "wagnotes.com", company });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.data.updated).toEqual(["company"]);
+    expect(indexGit.update).toHaveBeenCalledWith("wagnotes", { company: stored });
+    expect(indexMongo.update).toHaveBeenCalledWith("wagnotes", { company: stored });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("sets company together with config fields", async () => {
+    const client = await connect(editor);
+    const r = await call<{ updated: string[] }>(client, "update_site", { site: "wagnotes", ga4: "G-ABC123XYZ9", company: "none" });
+    expect(r.data.updated).toEqual(["ga4", "company"]);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(indexGit.update).toHaveBeenCalledWith("wagnotes", { company: null });
+  });
+
+  it("refuses an unknown company, and a bad config field leaves the company unchanged", async () => {
+    const client = await connect(editor);
+    const bad = await call(client, "update_site", { site: "wagnotes", company: "ACME" });
+    expect(bad.isError).toBe(true);
+    const badGa = await call(client, "update_site", { site: "wagnotes", company: "NGC", ga4: "UA-1" });
+    expect(badGa.isError).toBe(true);
+    expect(indexGit.update).not.toHaveBeenCalled();
   });
 
   it("maps fields to configUpdates", async () => {
